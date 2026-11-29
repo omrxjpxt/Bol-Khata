@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+:root {
+  --bg-page: #f6f3ec;
+  --bg-card: #ffffff;
+  --text-primary: #171717;
+  --text-secondary: #57534e;
+  --accent: #c2410c;
+}
+
+html,
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
