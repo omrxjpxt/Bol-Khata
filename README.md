@@ -2,6 +2,10 @@
 
 BolKhata is a voice-first Hindi and Hinglish digital khata (credit ledger) for Indian kirana shopkeepers. Designed around deterministic dual-script parsing, strict accounting validation, and zero external runtime dependencies.
 
+## Why BolKhata
+
+Entering udhaar in an app, or in a notebook, can interrupt the sale. BolKhata lets the shopkeeper say one sentence, including split payments and who bought, and records it. It never saves a guess: unclear names, unclear amounts, wrong arithmetic, low-confidence speech, and entries above ₹1,000 are held as drafts and need a tap to confirm. Balances are shown on screen only, never spoken.
+
 ## Features
 
 - **Dual-Script Normalization & Hindi Number Parser:** Handles both Devanagari (e.g., Web Speech API `lang="hi-IN"` output) and Romanized Hinglish, including Devanagari digits (`०-९`), compound Hindi number phrases (`dedh sau`, `dhai sau`, `paune do sau`, `sawa do sau`, `saadhe teen sau`, `dedh hazaar`), and common spelling/spacing variations.
@@ -17,7 +21,7 @@ BolKhata is a voice-first Hindi and Hinglish digital khata (credit ledger) for I
   - Subtle Web Audio confirmation chime on auto-saved entries with immediate **Undo**.
   - On-screen-only balance lookups (never uses speech synthesis / TTS).
   - Searchable customer list and per-customer ledger history with inline editing and deletion.
-- **Privacy & Storage:** Persists only structured entries and text transcripts in `localStorage` via `LocalStorageAdapter`; never records or stores raw audio.
+- **Privacy & Storage:** BolKhata itself does not record or store audio; only local ledger data (`customers` and `entries`) and text transcripts are saved in browser `localStorage` via `LocalStorageAdapter` (which also preserves a corrupt-storage backup if malformed data is encountered). When using voice input, Chrome's built-in speech recognition may send audio over the internet to the browser vendor's cloud speech service to convert speech to text.
 
 ## Quick Start (Docker)
 
@@ -86,5 +90,24 @@ node .next/standalone/server.js
 
 ## Web Speech API Browser Support
 
-- **Supported:** Google Chrome (desktop & Android), Microsoft Edge, and Chromium-based browsers supporting `SpeechRecognition` / `webkitSpeechRecognition` with `lang="hi-IN"`. Note that Chromium browsers typically route speech recognition audio to the browser vendor's speech service over the network.
-- **Fallback:** On Firefox, Safari/iOS WebViews without `SpeechRecognition`, or when microphone permission is denied/offline, the UI clearly reports the voice state and provides full parity via the text input and clickable demo chips.
+- **Voice input (Chrome only, requires internet):** Uses Chrome's built-in Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition` with `lang="hi-IN"`). It requires an internet connection and may send audio to the browser vendor's cloud speech service to convert speech to text. BolKhata itself does not record or store audio.
+- **Fallback:** On unsupported browsers (such as Firefox or Safari/iOS WebViews without `SpeechRecognition`), when offline, or when microphone permission is denied, the UI clearly reports the voice state and provides full parity via the text input and clickable demo chips.
+
+## Honest Limitations
+
+- Prototype with sample customers and browser `localStorage`.
+- Voice input depends on Chrome's built-in speech recognition (needs internet, Chrome only).
+- Recognition accuracy in noisy shops is not yet measured.
+- No pilot has been run yet.
+
+## Dependencies and Costs
+
+- Browser speech recognition via Chrome's built-in Web Speech API (free, no API key, Chrome-only, needs internet).
+- No paid APIs.
+- No external services are required to run the app.
+
+## Business Model (Hypotheses to Test in a Pilot)
+
+- Free voice entry.
+- A possible paid add-on later (such as payment reminders and cloud backup), with price to be tested.
+- A possible later option of licensing the voice-entry engine to existing khata or POS apps.

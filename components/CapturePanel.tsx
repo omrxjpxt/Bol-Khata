@@ -351,7 +351,7 @@ export function CapturePanel({
             </span>
           </button>
           <p className="mt-1.5 text-center text-[11px] font-medium text-stone-500">
-            No audio is saved
+            BolKhata does not store your audio
           </p>
         </div>
 

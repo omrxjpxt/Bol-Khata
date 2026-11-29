@@ -278,7 +278,7 @@ export function CounterMemoryApp() {
                   BolKhata
                 </h1>
                 <p className="text-[11px] font-semibold text-stone-600">
-                  Kirana Voice Khata • Local &amp; Private
+                  Local khata • Screen-only balances
                 </p>
               </div>
             </div>
