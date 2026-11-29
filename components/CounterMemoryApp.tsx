@@ -26,6 +26,7 @@ import {
   getTodayEntries,
   processSpeechRecognitionResult,
   processTranscript,
+  resolveDirectionConflict,
   resolveUnknownCustomerDraft,
   undoEntry,
   updateEntryAmounts,
@@ -173,6 +174,15 @@ export function CounterMemoryApp() {
     presentOutcome(resolved.nextState, resolved.result, resolved.savedEntry);
   };
 
+  const handleResolveDirectionConflict = (
+    result: ParsedTransactionResult,
+    direction: "repayment" | "credit_sale"
+  ) => {
+    const { nextState, result: nextResult, savedEntry } =
+      resolveDirectionConflict(state, result, direction);
+    presentOutcome(nextState, nextResult, savedEntry);
+  };
+
   const handleConfirmPendingTransaction = (result: ParsedTransactionResult) => {
     const draft: DraftInput = {
       transcript: result.transcript,
@@ -184,6 +194,7 @@ export function CounterMemoryApp() {
       paid: result.paid,
       paymentMethod: result.paymentMethod,
       remaining: result.remaining,
+      inferredUdhaar: result.inferredUdhaar,
     };
 
     if (result.intent === "balance_query") {
@@ -201,6 +212,7 @@ export function CounterMemoryApp() {
         confirmOverLimit: result.requiresLimitConfirmation,
         confirmOverpayment: result.canConfirmOverpayment,
         confirmLowConfidence: result.lowConfidence,
+        confirmInferredUdhaar: result.inferredUdhaar,
       }
     );
     presentOutcome(nextState, nextResult, savedEntry);
@@ -337,6 +349,7 @@ export function CounterMemoryApp() {
           onSelectCandidate={handleSelectCandidate}
           onApproveNewCustomer={handleApproveNewCustomer}
           onConfirmPendingTransaction={handleConfirmPendingTransaction}
+          onResolveDirectionConflict={handleResolveDirectionConflict}
           onCommitEditedDraft={handleCommitEditedDraft}
           onDismiss={() => setOutcome(null)}
         />

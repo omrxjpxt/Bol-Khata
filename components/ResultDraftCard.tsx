@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { formatRupees } from "@/lib/format";
 import {
+  DIRECTION_CONFLICT_TITLE,
   type CustomerSummary,
   type DraftInput,
   type LedgerEntry,
@@ -51,6 +52,10 @@ interface ResultDraftCardProps {
     result: ParsedTransactionResult
   ) => void;
   onConfirmPendingTransaction: (result: ParsedTransactionResult) => void;
+  onResolveDirectionConflict: (
+    result: ParsedTransactionResult,
+    direction: "repayment" | "credit_sale"
+  ) => void;
   onCommitEditedDraft: (
     draft: DraftInput,
     options?: {
@@ -104,10 +109,18 @@ function InlineDraftEditor({
     result.intent === "repayment" ? "repayment" : "credit_sale"
   );
   const [totalText, setTotalText] = useState<string>(
-    result.total !== null ? String(result.total) : ""
+    result.total !== null
+      ? String(result.total)
+      : result.directionConflict && result.conflictAmount !== null
+        ? String(result.conflictAmount)
+        : ""
   );
   const [paidText, setPaidText] = useState<string>(
-    result.paid !== null ? String(result.paid) : "0"
+    result.paid !== null
+      ? String(result.paid)
+      : result.directionConflict && result.conflictAmount !== null
+        ? String(result.conflictAmount)
+        : "0"
   );
   const [remainingText, setRemainingText] = useState<string>(
     result.remaining !== null ? String(result.remaining) : ""
@@ -360,6 +373,7 @@ export function ResultDraftCard({
   onSelectCandidate,
   onApproveNewCustomer,
   onConfirmPendingTransaction,
+  onResolveDirectionConflict,
   onCommitEditedDraft,
   onDismiss,
 }: ResultDraftCardProps) {
@@ -543,6 +557,16 @@ export function ResultDraftCard({
   const isAmbiguous = result.candidates.length > 1;
   const isUnknownCustomerDraft =
     result.canAddNewCustomer && Boolean(result.newCustomerPrompt);
+  const isDirectionConflictDraft =
+    result.directionConflict && result.conflictAmount !== null;
+  const showDirectionConflictPrompt =
+    isDirectionConflictDraft &&
+    !isAmbiguous &&
+    !isUnknownCustomerDraft &&
+    result.status === "needs_confirmation";
+  const visibleIssues = showDirectionConflictPrompt
+    ? result.issues.filter((issue) => issue !== DIRECTION_CONFLICT_TITLE)
+    : result.issues;
   const isEditorToggled = editorOpenForDraftId === outcome.id;
   const showInlineEditor =
     result.intent !== "balance_query" &&
@@ -591,8 +615,20 @@ export function ResultDraftCard({
       {/* Extracted preview when amounts exist */}
       {(result.total !== null ||
         result.paid !== null ||
-        result.remaining !== null) && (
+        result.remaining !== null ||
+        isDirectionConflictDraft) && (
         <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+          {isDirectionConflictDraft &&
+            result.total === null &&
+            result.paid === null &&
+            result.conflictAmount !== null && (
+              <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
+                Amount: {formatRupees(result.conflictAmount)}
+                {result.paymentMethod !== "unspecified"
+                  ? ` (${formatPaymentMethod(result.paymentMethod)})`
+                  : ""}
+              </span>
+            )}
           {result.total !== null && (
             <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
               Total: {formatRupees(result.total)}
@@ -612,9 +648,9 @@ export function ResultDraftCard({
       )}
 
       {/* Issues explaining what needs fixing */}
-      {result.issues.length > 0 && (
+      {visibleIssues.length > 0 && (
         <ul className="mt-2.5 space-y-1 text-xs font-semibold text-amber-950">
-          {result.issues.map((issue) => (
+          {visibleIssues.map((issue) => (
             <li key={issue}>• {issue}</li>
           ))}
         </ul>
@@ -687,11 +723,42 @@ export function ResultDraftCard({
         </div>
       )}
 
-      {/* Explicit confirmation for above-limit, overpayment, or low-confidence drafts */}
+      {/* Conflicting credit vs repayment direction prompt */}
+      {showDirectionConflictPrompt && result.conflictAmount !== null && (
+        <div className="mt-3 rounded-xl border-2 border-orange-300 bg-white p-3">
+          <p className="text-sm font-extrabold text-stone-900">
+            {DIRECTION_CONFLICT_TITLE}
+          </p>
+          <p className="mt-0.5 text-xs text-stone-600">
+            Choose whether {result.customerName ?? "the customer"} paid{" "}
+            {formatRupees(result.conflictAmount)} or took new udhaar.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => onResolveDirectionConflict(result, "repayment")}
+              className="min-h-[52px] rounded-xl bg-emerald-700 px-4 py-3 text-left text-sm font-bold text-white transition hover:bg-emerald-800 active:scale-[0.99]"
+            >
+              Payment received (reduce balance)
+            </button>
+            <button
+              type="button"
+              onClick={() => onResolveDirectionConflict(result, "credit_sale")}
+              className="min-h-[52px] rounded-xl bg-orange-700 px-4 py-3 text-left text-sm font-bold text-white transition hover:bg-orange-800 active:scale-[0.99]"
+            >
+              New udhaar (increase balance)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit confirmation for above-limit, overpayment, low-confidence, or inferred-udhaar drafts */}
       {result.status === "needs_confirmation" &&
+        !isDirectionConflictDraft &&
         (result.requiresLimitConfirmation ||
           result.canConfirmOverpayment ||
-          result.lowConfidence) && (
+          result.lowConfidence ||
+          result.inferredUdhaar) && (
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
@@ -723,8 +790,8 @@ export function ResultDraftCard({
           </div>
         )}
 
-      {/* Toggle editor when ambiguous non-query or unknown customer */}
-      {(isAmbiguous || isUnknownCustomerDraft) &&
+      {/* Toggle editor when ambiguous non-query, unknown customer, or conflicting direction */}
+      {(isAmbiguous || isUnknownCustomerDraft || showDirectionConflictPrompt) &&
         result.intent !== "balance_query" && (
           <div className="mt-2.5">
             <button

@@ -7,6 +7,8 @@ export const DEFAULT_CONFIRMATION_LIMIT = 1000;
 export const LOW_CONFIDENCE_THRESHOLD = 0.6;
 export const LOW_CONFIDENCE_MESSAGE =
   "Not sure I heard that right. Please check.";
+export const INFERRED_UDHAAR_MESSAGE = "Assuming udhaar. Tap to confirm.";
+export const DIRECTION_CONFLICT_TITLE = "Payment received or new udhaar?";
 
 export type TransactionIntent =
   | "credit_sale"
@@ -83,6 +85,9 @@ export interface ParsedTransactionResult {
   canConfirmOverpayment: boolean;
   requiresLimitConfirmation: boolean;
   confirmationLimit: number;
+  inferredUdhaar: boolean;
+  directionConflict: boolean;
+  conflictAmount: number | null;
   speechConfidence: number | null;
   lowConfidence: boolean;
   canAddNewCustomer: boolean;
@@ -97,6 +102,7 @@ export interface ValidationOptions {
   confirmOverpayment?: boolean;
   confirmOverLimit?: boolean;
   confirmLowConfidence?: boolean;
+  confirmInferredUdhaar?: boolean;
   confirmationLimit?: number;
   speechConfidence?: number | null;
 }
@@ -116,6 +122,9 @@ export interface DraftInput {
   paid: number | null;
   paymentMethod: PaymentMethod;
   remaining: number | null;
+  inferredUdhaar?: boolean;
+  directionConflict?: boolean;
+  conflictAmount?: number | null;
 }
 
 export interface CustomerTimelineItem {
@@ -473,12 +482,39 @@ const RAW_DEVANAGARI_TOKEN_MAP: Record<string, string> = {
 
   // Ledger keywords
   "उधार": "udhaar",
+  "उधर": "udhar",
+  "उधारी": "udhari",
   "बाकी": "baaki",
   "बाक़ी": "baaki",
   "दिया": "diya",
   "दिए": "diye",
   "दिये": "diye",
   "दी": "diya",
+  "दे": "de",
+  "दीजिए": "dijiye",
+  "दीजिये": "dijiye",
+  "देना": "dena",
+  "कर": "kar",
+  "करे": "kare",
+  "करें": "karen",
+  "किए": "kiye",
+  "किये": "kiye",
+  "कीये": "kiye",
+  "चुका": "chuka",
+  "चुकाया": "chukaya",
+  "चुकता": "chukta",
+  "चुकाए": "chukaye",
+  "चुकाये": "chukaye",
+  "काट": "kaat",
+  "काटो": "kato",
+  "वापस": "wapas",
+  "वापिस": "wapas",
+  "लौटा": "lauta",
+  "लौटाए": "lautaye",
+  "लौटाये": "lautaye",
+  "लौटाया": "lautaya",
+  "भर": "bhar",
+  "जमा": "jama",
   "हुआ": "hua",
   "हुए": "hua",
   "हुई": "hua",
@@ -506,15 +542,16 @@ const RAW_DEVANAGARI_TOKEN_MAP: Record<string, string> = {
   "लिखो": "likho",
   "लिख": "likh",
   "लिखना": "likhna",
+  "लिखदो": "likh do",
+  "लिखदेना": "likh dena",
+  "लिखलो": "likh lo",
+  "लो": "lo",
   "ले": "le",
   "गया": "gaya",
   "गए": "gaye",
   "गई": "gayi",
   "लिया": "liya",
   "लिए": "liye",
-  "जमा": "jama",
-  "वापस": "wapas",
-  "चुकाया": "chukaya",
   "मिले": "mile",
   "मिला": "mila",
   "हिसाब": "hisaab",
@@ -544,6 +581,14 @@ const RAW_DEVANAGARI_TOKEN_MAP: Record<string, string> = {
   "है": "hai",
   "हैं": "hain",
   "दो": "do",
+  "उन्होंने": "unhone",
+  "उन्होने": "unhone",
+  "जिसमें": "jisme",
+  "जिसमे": "jisme",
+  "उसमें": "usme",
+  "उसमे": "usme",
+  "इसमें": "isme",
+  "इसमे": "isme",
 
   // Hindi number words
   "डेढ़": "dedh",
@@ -595,6 +640,14 @@ const MULTI_WORD_PHRASE_MAP: Array<[RegExp, string]> = [
   [/गूगल\s+पे/g, "upi"],
   [/फोन\s+पे/g, "upi"],
   [/पेटी\s+एम/g, "upi"],
+  [
+    /(डेढ़|ढाई|पौने|सवा|साढ़े|साढे|एक|दो|तीन|चार|पांच|पाँच|छह|छः|छे|सात|आठ|नौ)\s+सो(?=[\s,।.;:()]|$)/g,
+    "$1 सौ",
+  ],
+  [
+    /(^|[\s,।.;:()])सो(?=\s+(?:रुपये|रुपए|रुपया|रुपय|रूपये|रूपए|का|की|के|जमा|उधार|उधर|उधारी|चुका|चुकता|काट|काटो|वापस|वापिस|लौटा|भर|दिया|दिए|दिये|लिखो|लिख|लिखना|लिखदो|लिखदेना|लिखलो))/g,
+    "$1सौ",
+  ],
   [/\bgoogle\s+pay\b/gi, "upi"],
   [/\bphone\s+pe\b/gi, "upi"],
   [/\bg\s+pay\b/gi, "upi"],
@@ -614,16 +667,68 @@ function normalizeDevanagariUnicode(text: string): string {
   return text.normalize("NFC");
 }
 
-function splitAttachedJiToken(token: string): string[] {
-  if (
-    token === "sharmaji" ||
-    token === "guptaji" ||
-    token === "vermaji" ||
-    token === "rameshji"
-  ) {
-    return [token.slice(0, -2), "ji"];
+const ATTACHED_TOKEN_SPLITS: Record<string, string[]> = {
+  sharmaji: ["sharma", "ji"],
+  guptaji: ["gupta", "ji"],
+  vermaji: ["verma", "ji"],
+  rameshji: ["ramesh", "ji"],
+  likhdo: ["likh", "do"],
+  likhdena: ["likh", "dena"],
+  likhlo: ["likh", "lo"],
+  kaatdo: ["kaat", "do"],
+  kaatde: ["kaat", "de"],
+};
+
+function splitAttachedCompoundToken(token: string): string[] {
+  return ATTACHED_TOKEN_SPLITS[token] ?? [token];
+}
+
+const CONTEXT_GATED_UDHAAR_ALIASES = new Set(["udhar", "udhari"]);
+const UDHAAR_CONTEXT_WINDOW = 5;
+
+function getUdhaarTriggerIndices(tokens: string[]): number[] {
+  const triggers: number[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === "likho" || tok === "likhna" || tok === "baaki") {
+      triggers.push(i);
+      continue;
+    }
+    if (
+      tok === "likh" &&
+      i + 1 < tokens.length &&
+      (tokens[i + 1] === "do" ||
+        tokens[i + 1] === "dena" ||
+        tokens[i + 1] === "lo")
+    ) {
+      triggers.push(i, i + 1);
+    }
   }
-  return [token];
+  return triggers;
+}
+
+/**
+ * Promotes ambiguous aliases ("udhar", "udhari") to "udhaar" only when a
+ * ledger context trigger ("likho", "likh do", "likhna", "likh dena", "likh lo", "baaki")
+ * appears within ±5 tokens.
+ */
+function resolveContextualUdhaarTokens(tokens: string[]): string[] {
+  if (!tokens.some((t) => CONTEXT_GATED_UDHAAR_ALIASES.has(t))) {
+    return tokens;
+  }
+  const triggers = getUdhaarTriggerIndices(tokens);
+  if (triggers.length === 0) {
+    return tokens;
+  }
+  return tokens.map((tok, idx) => {
+    if (!CONTEXT_GATED_UDHAAR_ALIASES.has(tok)) {
+      return tok;
+    }
+    const nearTrigger = triggers.some(
+      (triggerIdx) => Math.abs(idx - triggerIdx) <= UDHAAR_CONTEXT_WINDOW
+    );
+    return nearTrigger ? "udhaar" : tok;
+  });
 }
 
 /**
@@ -642,10 +747,11 @@ export function normalizeText(input: string): string {
   // Remove Indian thousand separators inside numbers (e.g. 1,500 -> 1500, 1,00,000 -> 100000)
   text = text.replace(/(\d),(?=\d{2,3}(?:,\d{3})*\b)/g, "$1");
 
-  // Clean currency symbols and common shorthand
+  // Clean currency symbols, Chrome hi-IN leading hyphens before numbers, and punctuation
   text = text
     .replace(/₹/g, " ")
     .replace(/\/-/g, " ")
+    .replace(/(^|[\s,।.;:()])[-–—−]+(?=\d|[०-९])/g, "$1")
     .replace(/[.,!?;:।|"'`()[\]{}]/g, (ch, offset, whole) => {
       // Preserve decimal dot inside digits like 12.50
       if (
@@ -692,41 +798,44 @@ export function normalizeText(input: string): string {
     if (CURRENCY_NOISE_TOKENS.has(canonical)) {
       continue;
     }
-    normalizedTokens.push(...splitAttachedJiToken(canonical));
+    normalizedTokens.push(...splitAttachedCompoundToken(canonical));
   }
 
-  return normalizedTokens.join(" ");
+  return resolveContextualUdhaarTokens(normalizedTokens).join(" ");
 }
 
+const HINGLISH_TOKEN_MAP: Record<string, string> = {
+  hue: "hua",
+  huye: "hua",
+  hui: "hua",
+  baki: "baaki",
+  baqi: "baaki",
+  naqad: "cash",
+  nakad: "cash",
+  nagad: "cash",
+  phonepe: "upi",
+  paytm: "upi",
+  gpay: "upi",
+  rs: "rupaye",
+  rupees: "rupaye",
+  rupee: "rupaye",
+  rupay: "rupaye",
+  rupaya: "rupaye",
+  rupaye: "rupaye",
+  jismein: "jisme",
+  usmein: "usme",
+  ismein: "isme",
+  unhonne: "unhone",
+  karein: "karen",
+  kie: "kiye",
+  kaato: "kato",
+  vapas: "wapas",
+  wapis: "wapas",
+  chukaaye: "chukaye",
+};
+
 function normalizeHinglishToken(token: string): string {
-  switch (token) {
-    case "hue":
-    case "huye":
-    case "hui":
-      return "hua";
-    case "udhar":
-      return "udhaar";
-    case "baki":
-    case "baqi":
-      return "baaki";
-    case "naqad":
-    case "nakad":
-    case "nagad":
-      return "cash";
-    case "phonepe":
-    case "paytm":
-    case "gpay":
-      return "upi";
-    case "rs":
-    case "rupees":
-    case "rupee":
-    case "rupay":
-    case "rupaya":
-    case "rupaye":
-      return "rupaye";
-    default:
-      return token;
-  }
+  return HINGLISH_TOKEN_MAP[token] ?? token;
 }
 
 // ============================================================================
@@ -1031,6 +1140,11 @@ function matchNumberAt(tokens: string[], start: number): NumberMatch | null {
  * Returns null for unsupported or malformed expressions instead of guessing.
  */
 export function parseHindiNumber(input: string): number | null {
+  // Reject explicit negative amounts before normalizeText strips speech hyphens
+  if (/^[-–—−]/.test(input.trim())) {
+    return null;
+  }
+
   const normalized = normalizeText(input);
   if (!normalized) {
     return null;
@@ -1290,11 +1404,37 @@ const NON_CUSTOMER_PREFIX_TOKENS = new Set([
   "aata",
   "doodh",
   "udhaar",
+  "udhar",
+  "udhari",
   "baaki",
   "hua",
   "diya",
   "diye",
+  "de",
+  "dijiye",
+  "dena",
+  "kar",
+  "kare",
+  "karen",
+  "kiye",
+  "chuka",
+  "chukaya",
+  "chukta",
+  "chukaye",
+  "kaat",
+  "kato",
+  "lauta",
+  "lautaye",
+  "lautaya",
+  "bhar",
+  "jisme",
+  "usme",
+  "isme",
+  "unhone",
   "likho",
+  "likhna",
+  "likh",
+  "lo",
   "kitna",
   "kitne",
   "kitni",
@@ -1309,7 +1449,6 @@ const NON_CUSTOMER_PREFIX_TOKENS = new Set([
   "liye",
   "jama",
   "wapas",
-  "chukaya",
   "dedh",
   "dhai",
   "paune",
@@ -1339,22 +1478,47 @@ const AMOUNT_CONTEXT_TOKENS = new Set([
   "baaki",
   "diya",
   "diye",
+  "de",
+  "kare",
+  "karen",
+  "kiye",
+  "chuka",
+  "chukaya",
+  "chukta",
+  "chukaye",
+  "kaat",
+  "kato",
   "jama",
   "wapas",
-  "chukaya",
+  "lauta",
+  "lautaye",
+  "lautaya",
+  "bhar",
   "mile",
   "mila",
   "upi",
   "cash",
   "likho",
+  "likhna",
 ]);
 
 const REPAYMENT_ACTION_CUES = new Set([
   "diya",
   "diye",
+  "kare",
+  "karen",
+  "kiye",
+  "chuka",
+  "chukaya",
+  "chukta",
+  "chukaye",
+  "kaat",
+  "kato",
   "jama",
   "wapas",
-  "chukaya",
+  "lauta",
+  "lautaye",
+  "lautaya",
   "mile",
   "mila",
 ]);
@@ -1366,6 +1530,16 @@ interface ExtractedNumberToken {
   startIndex: number;
   endIndex: number; // exclusive
 }
+
+const BLOCKED_DO_PREDECESSORS = new Set([
+  "likh",
+  "kaat",
+  "rakh",
+  "kar",
+  "de",
+  "bhar",
+  "lauta",
+]);
 
 function extractNumbersFromTokens(tokens: string[]): {
   numbers: ExtractedNumberToken[];
@@ -1388,14 +1562,19 @@ function extractNumbersFromTokens(tokens: string[]): {
       continue;
     }
 
-    // Avoid treating standalone article "ek" or verb "do" ("likh do") as money unless in amount context
+    // Avoid treating standalone article "ek" or verb "do" ("likh do", "kaat do") as money unless in amount context
     if (match.isStandaloneSmallWord) {
       const next = tokens[i + match.length];
       const prev = i > 0 ? tokens[i - 1] : undefined;
+      const isImperativeDo =
+        tokens[i] === "do" &&
+        prev !== undefined &&
+        BLOCKED_DO_PREDECESSORS.has(prev);
       const inAmountContext =
-        prev !== "likh" &&
+        !isImperativeDo &&
         ((next !== undefined && AMOUNT_CONTEXT_TOKENS.has(next)) ||
-          (prev !== undefined && (prev === "ne" || prev === "ko" || prev === "se")));
+          (prev !== undefined &&
+            (prev === "ne" || prev === "ko" || prev === "se")));
       if (!inAmountContext) {
         i += match.length;
         continue;
@@ -1497,15 +1676,29 @@ const CUSTOMER_BOUNDARY_LEDGER_KEYWORDS = new Set([
   "baaki",
   "diya",
   "diye",
+  "kare",
+  "karen",
+  "kiye",
+  "chuka",
+  "chukaya",
+  "chukta",
+  "chukaye",
+  "kaat",
+  "kato",
   "jama",
   "wapas",
-  "chukaya",
+  "lauta",
+  "lautaye",
+  "lautaya",
+  "bhar",
   "kitna",
   "kitne",
   "kitni",
   "balance",
   "hisaab",
   "likho",
+  "likhna",
+  "likh",
 ]);
 
 function extractCustomerQuery(
@@ -1597,27 +1790,139 @@ function detectPaymentMethod(tokens: string[]): {
   return { method: "unspecified", conflicting: false };
 }
 
+function hasLikhoActionPhrase(tokens: string[]): boolean {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === "likho" || tok === "likhna") {
+      return true;
+    }
+    if (
+      tok === "likh" &&
+      i + 1 < tokens.length &&
+      (tokens[i + 1] === "do" ||
+        tokens[i + 1] === "dena" ||
+        tokens[i + 1] === "lo")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function containsSplitClause(tokens: string[]): boolean {
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    if (
+      (tokens[i] === "jisme" ||
+        tokens[i] === "usme" ||
+        tokens[i] === "isme") &&
+      tokens[i + 1] === "se"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const STRONG_REPAYMENT_SINGLE_TOKENS = new Set([
+  "chuka",
+  "chukaya",
+  "chukta",
+  "chukaye",
+  "kaat",
+  "kato",
+  "jama",
+  "wapas",
+  "lautaye",
+  "lautaya",
+]);
+
+const WEAK_REPAYMENT_TOKENS = new Set([
+  "diya",
+  "diye",
+  "kare",
+  "karen",
+  "kiye",
+  "mile",
+  "mila",
+]);
+
+function detectRepaymentSignals(tokens: string[]): {
+  hasStrongRepayment: boolean;
+  hasWeakRepayment: boolean;
+  hasAnyRepayment: boolean;
+} {
+  let hasStrongRepayment = false;
+  let hasWeakRepayment = false;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const next = tokens[i + 1];
+
+    if (STRONG_REPAYMENT_SINGLE_TOKENS.has(tok)) {
+      hasStrongRepayment = true;
+    }
+
+    if (
+      (tok === "chuka" && (next === "diya" || next === "diye")) ||
+      (tok === "kaat" && (next === "do" || next === "dijiye" || next === "de")) ||
+      (tok === "lauta" && (next === "diya" || next === "diye" || next === "kar")) ||
+      (tok === "bhar" && (next === "diya" || next === "diye")) ||
+      ((tok === "jama" || tok === "wapas") && next === "kar")
+    ) {
+      hasStrongRepayment = true;
+    }
+
+    if (WEAK_REPAYMENT_TOKENS.has(tok)) {
+      hasWeakRepayment = true;
+    }
+  }
+
+  return {
+    hasStrongRepayment,
+    hasWeakRepayment,
+    hasAnyRepayment: hasStrongRepayment || hasWeakRepayment,
+  };
+}
+
 function classifyIntent(
   tokens: string[],
   numbers: ExtractedNumberToken[]
-): TransactionIntent {
+): {
+  intent: TransactionIntent;
+  inferredUdhaar: boolean;
+  directionConflict: boolean;
+} {
   const tokenSet = new Set(tokens);
 
   const hasQuery = tokens.some((t) => QUERY_CUES.has(t));
-  const hasLikho = tokenSet.has("likho") || tokenSet.has("likh") || tokenSet.has("likhna");
-  const hasRepaymentVerb = tokens.some((t) => REPAYMENT_ACTION_CUES.has(t));
+  const hasLikho =
+    tokenSet.has("likho") || tokenSet.has("likh") || tokenSet.has("likhna");
+  const hasLikhoAction = hasLikhoActionPhrase(tokens);
+  const { hasStrongRepayment, hasAnyRepayment } =
+    detectRepaymentSignals(tokens);
   const hasStrictRepaymentVerb =
-    tokenSet.has("jama") || tokenSet.has("wapas") || tokenSet.has("chukaya");
+    hasStrongRepayment ||
+    tokenSet.has("jama") ||
+    tokenSet.has("wapas") ||
+    tokenSet.has("chukaya");
 
   // Balance query: e.g. "Sharma ji ka kitna baaki hai"
   if (hasQuery && !hasLikho && numbers.length === 0) {
-    return "balance_query";
+    return {
+      intent: "balance_query",
+      inferredUdhaar: false,
+      directionConflict: false,
+    };
   }
-  if (hasQuery && !hasLikho && !hasRepaymentVerb && !tokenSet.has("hua")) {
-    return "balance_query";
+  if (hasQuery && !hasLikho && !hasAnyRepayment && !tokenSet.has("hua")) {
+    return {
+      intent: "balance_query",
+      inferredUdhaar: false,
+      directionConflict: false,
+    };
   }
 
-  // Strong credit-sale markers
+  // Credit / bill structure markers
   const hasHua = tokenSet.has("hua");
   const hasLeGaya =
     tokenSet.has("gaya") ||
@@ -1626,26 +1931,94 @@ function classifyIntent(
     tokenSet.has("liya") ||
     tokenSet.has("liye");
   const hasUdhaar = tokenSet.has("udhaar");
-  const hasBaakiWithAmount = tokenSet.has("baaki") && numbers.length > 0;
-
-  if (
+  const hasBaaki = tokenSet.has("baaki");
+  const hasBaakiWithAmount = hasBaaki && numbers.length > 0;
+  const hasSplitSale = containsSplitClause(tokens) && numbers.length >= 2;
+  const uniqueAmountCount = new Set(numbers.map((n) => n.value)).size;
+  const isExplicitSplitCreditSale =
     hasHua ||
+    hasSplitSale ||
+    (!hasStrongRepayment && hasBaaki && numbers.length >= 2 && uniqueAmountCount >= 2);
+
+  // Explicit split credit sales (e.g. "380 hua, 200 UPI diya, 180 baaki likho")
+  if (isExplicitSplitCreditSale) {
+    return {
+      intent: "credit_sale",
+      inferredUdhaar: false,
+      directionConflict: false,
+    };
+  }
+
+  // Direction conflict: both credit signals ("likho", "ko", "le gaya") and repayment
+  // signals exist without explicit split-bill context
+  const hasKo = tokenSet.has("ko");
+  const hasNe = tokenSet.has("ne");
+  const hasConflictingCreditCue =
+    hasKo ||
     hasLeGaya ||
-    (hasUdhaar && !hasStrictRepaymentVerb) ||
-    (hasBaakiWithAmount && !hasStrictRepaymentVerb)
+    (hasLikhoAction && (hasUdhaar || !hasNe));
+
+  if (hasAnyRepayment && hasConflictingCreditCue && !hasQuery) {
+    return {
+      intent: "unknown",
+      inferredUdhaar: false,
+      directionConflict: true,
+    };
+  }
+
+  // Repayment markers outrank standalone "udhaar" (e.g. "udhaar chuka diya", "kaat do", "ne 500 diye")
+  if ((hasAnyRepayment || hasStrictRepaymentVerb) && !hasQuery) {
+    return {
+      intent: "repayment",
+      inferredUdhaar: false,
+      directionConflict: false,
+    };
+  }
+
+  // Uncontested credit-sale markers
+  if (hasLeGaya || hasUdhaar || hasBaakiWithAmount) {
+    return {
+      intent: "credit_sale",
+      inferredUdhaar: false,
+      directionConflict: false,
+    };
+  }
+
+  // Inferred udhaar rule: likho/likh do/likhna/likh dena + single amount without explicit cues
+  if (
+    hasLikhoAction &&
+    numbers.length === 1 &&
+    !hasQuery &&
+    !hasUdhaar &&
+    !hasHua &&
+    !hasBaaki &&
+    !hasLeGaya &&
+    !hasAnyRepayment
   ) {
-    return "credit_sale";
+    return {
+      intent: "credit_sale",
+      inferredUdhaar: true,
+      directionConflict: false,
+    };
   }
 
-  // Repayment markers: e.g. "Gupta ji ne 500 diye"
-  if (hasRepaymentVerb || hasStrictRepaymentVerb) {
-    return "repayment";
-  }
-
-  return "unknown";
+  return {
+    intent: "unknown",
+    inferredUdhaar: false,
+    directionConflict: false,
+  };
 }
 
 type NumberRole = "total" | "paid" | "remaining" | "udhaar" | "untagged";
+
+const TOTAL_TRAILING_TOKENS = new Set([
+  "hua",
+  "gaya",
+  "gayi",
+  "gaye",
+  "liya",
+  "liye",
+]);
 
 function assignNumberRole(
   tokens: string[],
@@ -1655,38 +2028,51 @@ function assignNumberRole(
 ): NumberRole {
   const after = tokens.slice(num.endIndex, nextStart);
   const before = tokens.slice(prevEnd, num.startIndex);
+  const hasSplitBefore = containsSplitClause(before);
 
-  // Check immediate following clause first (up to next number)
-  if (after.includes("hua")) {
-    return "total";
-  }
-  if (after.includes("baaki")) {
-    return "remaining";
-  }
-  if (
-    after.includes("diya") ||
-    after.includes("diye") ||
-    after.includes("jama") ||
-    after.includes("wapas") ||
-    after.includes("chukaya")
-  ) {
-    return "paid";
-  }
-  if (after.includes("udhaar")) {
-    return "udhaar";
-  }
-  if (after.includes("gaya") || after.includes("gayi") || after.includes("gaye") || after.includes("liya")) {
-    return "total";
+  // Scan following clause left-to-right so earliest role keyword wins
+  for (let i = 0; i < after.length; i += 1) {
+    const tok = after[i];
+    if (TOTAL_TRAILING_TOKENS.has(tok)) {
+      return "total";
+    }
+    if (
+      (tok === "jisme" || tok === "usme" || tok === "isme") &&
+      after[i + 1] === "se"
+    ) {
+      return "total";
+    }
+    if (REPAYMENT_ACTION_CUES.has(tok)) {
+      return "paid";
+    }
+    if (tok === "baaki") {
+      const hasMethodBeforeBaaki = after
+        .slice(0, i)
+        .some((t) => t === "upi" || t === "cash");
+      if (hasMethodBeforeBaaki && !before.includes("baaki")) {
+        return "paid";
+      }
+      return "remaining";
+    }
+    if (tok === "udhaar") {
+      if (before.includes("baaki")) {
+        return "remaining";
+      }
+      return "udhaar";
+    }
   }
 
   // Fallback to preceding context if no post-keyword exists
+  if (hasSplitBefore) {
+    return "paid";
+  }
   if (before.includes("baaki")) {
     return "remaining";
   }
   if (before.includes("udhaar")) {
     return "udhaar";
   }
-  if (before.includes("diya") || before.includes("diye") || before.includes("jama")) {
+  if (before.some((t) => REPAYMENT_ACTION_CUES.has(t))) {
     return "paid";
   }
 
@@ -1710,10 +2096,25 @@ function buildResultForDraft(
       : null;
   const lowConfidence =
     !options?.confirmLowConfidence && isLowSpeechConfidence(speechConfidence);
+  const inferredUdhaar =
+    draft.intent === "credit_sale" &&
+    !options?.confirmInferredUdhaar &&
+    Boolean(draft.inferredUdhaar);
+  const directionConflict = Boolean(draft.directionConflict);
+  const conflictAmount =
+    directionConflict &&
+    typeof draft.conflictAmount === "number" &&
+    Number.isFinite(draft.conflictAmount) &&
+    draft.conflictAmount > 0
+      ? draft.conflictAmount
+      : null;
   const issues = [...extraIssues];
 
   if (lowConfidence) {
     issues.push(LOW_CONFIDENCE_MESSAGE);
+  }
+  if (inferredUdhaar) {
+    issues.push(INFERRED_UDHAAR_MESSAGE);
   }
 
   // Resolve customer
@@ -1768,7 +2169,19 @@ function buildResultForDraft(
   let requiresLimitConfirmation = false;
   let hasAmountOrIntentError = extraIssues.length > 0;
 
-  if (draft.intent === "unknown") {
+  if (directionConflict) {
+    total = null;
+    paid = null;
+    remaining = null;
+    if (conflictAmount === null) {
+      hasAmountOrIntentError = true;
+      if (!issues.some((msg) => msg.toLowerCase().includes("amount"))) {
+        issues.push("Amount is missing or unclear; please clarify.");
+      }
+    } else {
+      issues.push(DIRECTION_CONFLICT_TITLE);
+    }
+  } else if (draft.intent === "unknown") {
     hasAmountOrIntentError = true;
     issues.push(
       "Could not determine transaction type (credit sale, repayment, or balance query)."
@@ -1855,9 +2268,22 @@ function buildResultForDraft(
     status = "ambiguous";
   } else if (hasBlockingError) {
     status = "invalid";
-  } else if (requiresLimitConfirmation || canConfirmOverpayment || lowConfidence) {
+  } else if (
+    requiresLimitConfirmation ||
+    canConfirmOverpayment ||
+    lowConfidence ||
+    inferredUdhaar ||
+    directionConflict
+  ) {
     status = "needs_confirmation";
-  } else if (customerSummary && !lowConfidence && !requiresLimitConfirmation && !canConfirmOverpayment) {
+  } else if (
+    customerSummary &&
+    !lowConfidence &&
+    !requiresLimitConfirmation &&
+    !canConfirmOverpayment &&
+    !inferredUdhaar &&
+    !directionConflict
+  ) {
     status = "valid";
   } else {
     status = "invalid";
@@ -1896,6 +2322,9 @@ function buildResultForDraft(
     canConfirmOverpayment,
     requiresLimitConfirmation,
     confirmationLimit,
+    inferredUdhaar,
+    directionConflict,
+    conflictAmount,
     speechConfidence,
     lowConfidence,
     canAddNewCustomer,
@@ -1951,7 +2380,10 @@ export function parseAndValidateTranscript(
 
   const customerQuery = extractCustomerQuery(tokens, state);
   const buyerNote = extractBuyerNote(tokens);
-  const intent = classifyIntent(tokens, numbers);
+  const { intent, inferredUdhaar, directionConflict } = classifyIntent(
+    tokens,
+    numbers
+  );
   const paymentDetection = detectPaymentMethod(tokens);
 
   if (paymentDetection.conflicting) {
@@ -1963,6 +2395,7 @@ export function parseAndValidateTranscript(
   let total: number | null = null;
   let paid: number | null = null;
   let remaining: number | null = null;
+  let conflictAmount: number | null = null;
 
   if (intent === "credit_sale") {
     const tagged = numbers.map((num, idx) => ({
@@ -2065,11 +2498,27 @@ export function parseAndValidateTranscript(
         );
       }
     }
+  } else if (directionConflict) {
+    if (numbers.length === 1) {
+      conflictAmount = numbers[0].value;
+    } else if (numbers.length > 1) {
+      const uniqueValues = Array.from(new Set(numbers.map((n) => n.value)));
+      if (uniqueValues.length === 1) {
+        conflictAmount = uniqueValues[0];
+      } else {
+        extraIssues.push("Multiple amounts found; please clarify.");
+      }
+    }
   } else if (intent === "repayment") {
     if (numbers.length === 1) {
       paid = numbers[0].value;
     } else if (numbers.length > 1) {
-      extraIssues.push("Multiple amounts found in repayment; please clarify.");
+      const uniqueValues = Array.from(new Set(numbers.map((n) => n.value)));
+      if (uniqueValues.length === 1) {
+        paid = uniqueValues[0];
+      } else {
+        extraIssues.push("Multiple amounts found in repayment; please clarify.");
+      }
     }
   }
 
@@ -2083,10 +2532,15 @@ export function parseAndValidateTranscript(
       total,
       paid,
       paymentMethod:
-        intent === "repayment" || (paid !== null && paid > 0)
+        intent === "repayment" ||
+        directionConflict ||
+        (paid !== null && paid > 0)
           ? paymentDetection.method
           : "unspecified",
       remaining,
+      inferredUdhaar,
+      directionConflict,
+      conflictAmount,
     },
     normalized,
     state,
@@ -2196,13 +2650,18 @@ function isActionableSpeechParse(result: ParsedTransactionResult): boolean {
 
   // Also treat a cleanly parsed unknown-customer transaction (new-customer prompt)
   // as understood when there are no amount, intent, or malformed-number errors.
-  if (result.canAddNewCustomer && result.intent !== "unknown") {
+  if (
+    result.canAddNewCustomer &&
+    (result.intent !== "unknown" || result.directionConflict)
+  ) {
     const customerNotFoundPrefix = 'Customer "';
     const hasOnlyAllowedIssues = result.issues.every(
       (msg) =>
         msg.startsWith(customerNotFoundPrefix) ||
         msg.startsWith("Manual confirmation required") ||
-        msg === LOW_CONFIDENCE_MESSAGE
+        msg === LOW_CONFIDENCE_MESSAGE ||
+        msg === INFERRED_UDHAAR_MESSAGE ||
+        msg === DIRECTION_CONFLICT_TITLE
     );
     return hasOnlyAllowedIssues;
   }
@@ -2339,6 +2798,69 @@ export function commitDraft(
 }
 
 /**
+ * Resolves a direction-conflicted draft as either a repayment (reduce balance)
+ * or a new credit sale (increase balance), enforcing limit, overpayment, and
+ * speech-confidence guardrails before saving.
+ */
+export function resolveDirectionConflict(
+  state: LedgerState,
+  pendingResult: ParsedTransactionResult,
+  direction: "repayment" | "credit_sale",
+  options?: ProcessOptions
+): {
+  nextState: LedgerState;
+  result: ParsedTransactionResult;
+  savedEntry: LedgerEntry | null;
+} {
+  if (
+    !pendingResult.directionConflict ||
+    pendingResult.conflictAmount === null ||
+    !Number.isFinite(pendingResult.conflictAmount) ||
+    pendingResult.conflictAmount <= 0
+  ) {
+    return { nextState: state, result: pendingResult, savedEntry: null };
+  }
+
+  const amount = pendingResult.conflictAmount;
+  const draft: DraftInput =
+    direction === "repayment"
+      ? {
+          transcript: pendingResult.transcript,
+          intent: "repayment",
+          customerId: pendingResult.customerId,
+          customerName: pendingResult.customerName,
+          buyerNote: pendingResult.buyerNote,
+          total: null,
+          paid: amount,
+          paymentMethod: pendingResult.paymentMethod,
+          remaining: 0,
+          directionConflict: false,
+          conflictAmount: null,
+        }
+      : {
+          transcript: pendingResult.transcript,
+          intent: "credit_sale",
+          customerId: pendingResult.customerId,
+          customerName: pendingResult.customerName,
+          buyerNote: pendingResult.buyerNote,
+          total: amount,
+          paid: 0,
+          paymentMethod: pendingResult.paymentMethod,
+          remaining: amount,
+          directionConflict: false,
+          conflictAmount: null,
+        };
+
+  return commitDraft(state, draft, {
+    ...options,
+    speechConfidence:
+      options?.speechConfidence !== undefined
+        ? options.speechConfidence
+        : pendingResult.speechConfidence,
+  });
+}
+
+/**
  * Approves adding an unknown customer from a draft, creates them with ₹0 opening balance,
  * and revalidates the pending draft against the newly created customer.
  * Guards against duplicate customer/transaction creation from repeated button clicks.
@@ -2420,6 +2942,9 @@ export function resolveUnknownCustomerDraft(
       paid: pendingResult.paid,
       paymentMethod: pendingResult.paymentMethod,
       remaining: pendingResult.remaining,
+      inferredUdhaar: pendingResult.inferredUdhaar,
+      directionConflict: pendingResult.directionConflict,
+      conflictAmount: pendingResult.conflictAmount,
     },
     {
       ...options,
