@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { CustomerAvatar } from "@/components/CustomerAvatar";
+import { DraftInlineEditor } from "@/components/DraftInlineEditor";
 import { formatRupees } from "@/lib/format";
 import {
   DIRECTION_CONFLICT_TITLE,
@@ -10,8 +12,6 @@ import {
   type LedgerState,
   type ParsedTransactionResult,
   type PaymentMethod,
-  type TransactionIntent,
-  validateDraft,
 } from "@/lib/ledger";
 
 export type CaptureOutcome =
@@ -72,299 +72,6 @@ function formatPaymentMethod(method: PaymentMethod): string {
   return "Unspecified";
 }
 
-function parseOptionalNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? num : null;
-}
-
-interface InlineDraftEditorProps {
-  result: ParsedTransactionResult;
-  state: LedgerState;
-  customers: CustomerSummary[];
-  onCommit: (
-    draft: DraftInput,
-    options?: {
-      confirmOverpayment?: boolean;
-      confirmOverLimit?: boolean;
-    }
-  ) => void;
-  onCancel: () => void;
-}
-
-function InlineDraftEditor({
-  result,
-  state,
-  customers,
-  onCommit,
-  onCancel,
-}: InlineDraftEditorProps) {
-  const [customerId, setCustomerId] = useState<string>(
-    result.customerId ?? ""
-  );
-  const [intent, setIntent] = useState<"credit_sale" | "repayment">(
-    result.intent === "repayment" ? "repayment" : "credit_sale"
-  );
-  const [totalText, setTotalText] = useState<string>(
-    result.total !== null
-      ? String(result.total)
-      : result.directionConflict && result.conflictAmount !== null
-        ? String(result.conflictAmount)
-        : ""
-  );
-  const [paidText, setPaidText] = useState<string>(
-    result.paid !== null
-      ? String(result.paid)
-      : result.directionConflict && result.conflictAmount !== null
-        ? String(result.conflictAmount)
-        : "0"
-  );
-  const [remainingText, setRemainingText] = useState<string>(
-    result.remaining !== null ? String(result.remaining) : ""
-  );
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    result.paymentMethod
-  );
-  const [buyerNote, setBuyerNote] = useState<string>(result.buyerNote ?? "");
-
-  const draft: DraftInput = {
-    transcript: result.transcript,
-    intent: intent as TransactionIntent,
-    customerId: customerId || null,
-    customerName:
-      customers.find((c) => c.id === customerId)?.name ?? result.customerName,
-    buyerNote: buyerNote.trim() || null,
-    total: intent === "credit_sale" ? parseOptionalNumber(totalText) : null,
-    paid: parseOptionalNumber(paidText),
-    paymentMethod,
-    remaining:
-      intent === "credit_sale" ? parseOptionalNumber(remainingText) : 0,
-  };
-
-  const liveValidation = validateDraft(draft, state);
-
-  const handleAutoBalanceRemaining = () => {
-    const t = parseOptionalNumber(totalText);
-    const p = parseOptionalNumber(paidText) ?? 0;
-    if (t !== null && t >= p) {
-      setRemainingText(String(Math.round((t - p) * 100) / 100));
-    }
-  };
-
-  return (
-    <div className="mt-3 rounded-xl border border-amber-300 bg-white p-3">
-      <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-stone-700">
-        Edit &amp; Fix Draft Fields
-      </p>
-
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <div>
-          <label
-            htmlFor="draft-customer"
-            className="mb-1 block text-xs font-semibold text-stone-700"
-          >
-            Customer
-          </label>
-          <select
-            id="draft-customer"
-            value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-medium text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-          >
-            <option value="">-- Select Customer --</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.note}) — {formatRupees(c.currentBalance)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor="draft-intent"
-            className="mb-1 block text-xs font-semibold text-stone-700"
-          >
-            Entry Type
-          </label>
-          <select
-            id="draft-intent"
-            value={intent}
-            onChange={(e) =>
-              setIntent(
-                e.target.value === "repayment" ? "repayment" : "credit_sale"
-              )
-            }
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-medium text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-          >
-            <option value="credit_sale">Credit Sale (Udhaar)</option>
-            <option value="repayment">Repayment (Jama)</option>
-          </select>
-        </div>
-
-        {intent === "credit_sale" && (
-          <div>
-            <label
-              htmlFor="draft-total"
-              className="mb-1 block text-xs font-semibold text-stone-700"
-            >
-              Total Bill (₹)
-            </label>
-            <input
-              id="draft-total"
-              type="number"
-              min="0"
-              step="1"
-              value={totalText}
-              onChange={(e) => setTotalText(e.target.value)}
-              className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-semibold text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-            />
-          </div>
-        )}
-
-        <div>
-          <label
-            htmlFor="draft-paid"
-            className="mb-1 block text-xs font-semibold text-stone-700"
-          >
-            {intent === "credit_sale" ? "Paid Now (₹)" : "Repayment Paid (₹)"}
-          </label>
-          <input
-            id="draft-paid"
-            type="number"
-            min="0"
-            step="1"
-            value={paidText}
-            onChange={(e) => setPaidText(e.target.value)}
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-semibold text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        {intent === "credit_sale" && (
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label
-                htmlFor="draft-remaining"
-                className="text-xs font-semibold text-stone-700"
-              >
-                Remaining Udhaar (₹)
-              </label>
-              <button
-                type="button"
-                onClick={handleAutoBalanceRemaining}
-                className="text-[11px] font-bold text-orange-700 underline hover:text-orange-900"
-              >
-                Set Total − Paid
-              </button>
-            </div>
-            <input
-              id="draft-remaining"
-              type="number"
-              min="0"
-              step="1"
-              value={remainingText}
-              onChange={(e) => setRemainingText(e.target.value)}
-              className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-semibold text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-            />
-          </div>
-        )}
-
-        <div>
-          <label
-            htmlFor="draft-method"
-            className="mb-1 block text-xs font-semibold text-stone-700"
-          >
-            Payment Method
-          </label>
-          <select
-            id="draft-method"
-            value={paymentMethod}
-            onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-medium text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-          >
-            <option value="unspecified">Unspecified</option>
-            <option value="cash">Cash</option>
-            <option value="upi">UPI</option>
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor="draft-buyer-note"
-            className="mb-1 block text-xs font-semibold text-stone-700"
-          >
-            Proxy Buyer Note (optional)
-          </label>
-          <input
-            id="draft-buyer-note"
-            type="text"
-            value={buyerNote}
-            onChange={(e) => setBuyerNote(e.target.value)}
-            placeholder="e.g. beta, beti"
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-sm font-medium text-stone-900 focus:border-orange-600 focus:bg-white focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Live validation summary */}
-      {liveValidation.issues.length > 0 && (
-        <ul className="mt-2.5 space-y-1 text-xs font-medium text-red-700">
-          {liveValidation.issues.map((issue) => (
-            <li key={issue}>• {issue}</li>
-          ))}
-        </ul>
-      )}
-
-      {liveValidation.status === "valid" &&
-        liveValidation.previousBalance !== null &&
-        liveValidation.projectedBalance !== null && (
-          <p className="mt-2.5 text-xs font-semibold text-emerald-800">
-            Ready to save: {formatRupees(liveValidation.previousBalance)} →{" "}
-            {formatRupees(liveValidation.projectedBalance)}
-          </p>
-        )}
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        {liveValidation.status === "needs_confirmation" ? (
-          <>
-            <button
-              type="button"
-              onClick={() =>
-                onCommit(draft, {
-                  confirmOverpayment: liveValidation.canConfirmOverpayment,
-                  confirmOverLimit: liveValidation.requiresLimitConfirmation,
-                })
-              }
-              className="min-h-[42px] rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white hover:bg-amber-800"
-            >
-              Confirm and Save
-            </button>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="min-h-[42px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 hover:bg-stone-50"
-            >
-              Cancel
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            disabled={liveValidation.status !== "valid"}
-            onClick={() => onCommit(draft)}
-            className="min-h-[42px] rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500"
-          >
-            Save Entry
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function ResultDraftCard({
   outcome,
   state,
@@ -389,24 +96,24 @@ export function ResultDraftCard({
     return (
       <section
         aria-label="Entry Undone"
-        className="rounded-2xl border border-stone-300 bg-stone-100 p-4 shadow-sm"
+        className="bk-card-in rounded-2xl border border-[#DFE3D8] border-l-4 border-l-[#526254] bg-[#FDFCF8] p-4 shadow-xs sm:p-5"
       >
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <span className="inline-block rounded-full bg-stone-700 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+          <div className="min-w-0">
+            <span className="inline-flex items-center rounded-md bg-[#E5ECD8] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#18221D]">
               Undone
             </span>
-            <p className="mt-1.5 text-sm font-semibold text-stone-900">
+            <p className="mt-2 text-sm font-bold text-[#18221D]">
               Removed entry for {outcome.customerName} and restored balance.
             </p>
-            <p className="mt-1 text-xs text-stone-600">
+            <p className="mt-1 font-devanagari text-xs font-medium text-[#526254]">
               &ldquo;{outcome.transcript}&rdquo;
             </p>
           </div>
           <button
             type="button"
             onClick={onDismiss}
-            className="text-xs font-semibold text-stone-600 hover:text-stone-900"
+            className="min-h-[40px] shrink-0 rounded-lg px-2.5 text-xs font-bold text-[#526254] transition hover:bg-[#E5ECD8]/60 hover:text-[#18221D]"
           >
             Dismiss
           </button>
@@ -422,80 +129,107 @@ export function ResultDraftCard({
     return (
       <section
         aria-label="Saved Ledger Entry"
-        className="rounded-2xl border-2 border-emerald-600 bg-emerald-50/70 p-4 shadow-sm"
+        className="bk-card-in rounded-2xl border border-[#BCE3D3] border-l-4 border-l-[#0F6B4E] bg-[#FDFCF8] p-4 shadow-[0_8px_24px_-16px_rgba(15,107,78,0.3)] sm:p-5"
       >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#0F6B4E] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-white">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="h-3 w-3"
+                >
+                  <path
+                    d="M3.5 8.2L6.5 11.2L12.5 5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
                 Saved
               </span>
-              <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-stone-800 ring-1 ring-stone-300">
+              <span className="rounded-md bg-[#EDF8F3] px-2.5 py-0.5 text-[11px] font-bold text-[#0F6B4E] ring-1 ring-[#BCE3D3]">
                 {isRepayment ? "Repayment" : "Credit Sale"}
               </span>
               {entry.buyerNote && (
-                <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-orange-900">
+                <span className="rounded-md bg-[#F5F3EB] px-2.5 py-0.5 text-[11px] font-semibold text-[#526254] ring-1 ring-[#DFE3D8]">
                   Proxy: {entry.buyerNote}
                 </span>
               )}
             </div>
-            <h2 className="mt-2 text-lg font-extrabold text-stone-900">
-              {entry.customerName}{" "}
-              <span className="text-sm font-medium text-stone-600">
-                ({customerNote})
-              </span>
-            </h2>
+
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <CustomerAvatar
+                id={entry.customerId}
+                name={entry.customerName}
+                size="sm"
+              />
+              <div>
+                <h2 className="font-display text-lg font-bold tracking-tight text-[#18221D]">
+                  {entry.customerName}
+                </h2>
+                {customerNote && (
+                  <p className="text-xs font-medium text-[#526254]">
+                    {customerNote}
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={() => onUndoSaved(entry.id)}
-            className="min-h-[40px] shrink-0 rounded-xl border border-red-300 bg-white px-3.5 py-1.5 text-xs font-bold text-red-700 shadow-xs transition hover:bg-red-50"
+            className="min-h-[44px] shrink-0 rounded-xl border border-[#F3CEC8] bg-[#FEF2F0] px-4 py-2 text-xs font-bold text-[#B42318] transition hover:border-[#B42318]/40 hover:bg-[#FDE5E1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B42318]/30"
           >
             Undo
           </button>
         </div>
 
-        <p className="mt-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-medium text-stone-700 ring-1 ring-emerald-200">
-          Transcript: &ldquo;{entry.transcript}&rdquo;
+        <p className="mt-3 rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/75 px-3 py-2 font-devanagari text-xs font-medium text-[#18221D]">
+          <span className="font-bold text-[#526254]">Transcript: </span>
+          &ldquo;{entry.transcript}&rdquo;
         </p>
 
-        <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+        <dl className="mt-3 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
           {!isRepayment && (
-            <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200">
-              <dt className="font-medium text-stone-500">Total</dt>
-              <dd className="mt-0.5 text-sm font-extrabold text-stone-900">
+            <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/50 px-3 py-2.5">
+              <dt className="font-semibold text-[#526254]">Total</dt>
+              <dd className="bk-nums mt-0.5 font-display text-base font-bold text-[#18221D]">
                 {formatRupees(entry.total ?? 0)}
               </dd>
             </div>
           )}
-          <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200">
-            <dt className="font-medium text-stone-500">Paid</dt>
-            <dd className="mt-0.5 text-sm font-extrabold text-emerald-700">
+          <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/50 px-3 py-2.5">
+            <dt className="font-semibold text-[#526254]">Paid</dt>
+            <dd className="bk-nums mt-0.5 font-display text-base font-bold text-[#0F6B4E]">
               {formatRupees(entry.paid)}
             </dd>
           </div>
-          <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200">
-            <dt className="font-medium text-stone-500">Method</dt>
-            <dd className="mt-0.5 text-sm font-bold text-stone-900">
+          <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/50 px-3 py-2.5">
+            <dt className="font-semibold text-[#526254]">Method</dt>
+            <dd className="mt-0.5 font-display text-sm font-bold text-[#18221D]">
               {formatPaymentMethod(entry.paymentMethod)}
             </dd>
           </div>
           {!isRepayment && (
-            <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200">
-              <dt className="font-medium text-stone-500">Udhaar Added</dt>
-              <dd className="mt-0.5 text-sm font-extrabold text-red-700">
+            <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/50 px-3 py-2.5">
+              <dt className="font-semibold text-[#526254]">Udhaar Added</dt>
+              <dd className="bk-nums mt-0.5 font-display text-base font-bold text-[#B42318]">
                 +{formatRupees(entry.remaining)}
               </dd>
             </div>
           )}
         </dl>
 
-        <div className="mt-3 flex items-center justify-between rounded-xl bg-stone-900 px-3.5 py-2.5 text-white">
-          <span className="text-xs font-semibold text-stone-300">
+        <div className="mt-3 flex items-center justify-between rounded-xl bg-[#102D24] px-4 py-3 text-[#FDFCF8]">
+          <span className="text-xs font-semibold text-[#B8CCB9]">
             Balance Update
           </span>
-          <span className="text-sm font-extrabold">
+          <span className="bk-nums font-display text-sm font-bold tracking-tight text-[#D4EF9C] sm:text-base">
             {formatRupees(previousBalance)} → {formatRupees(newBalance)}
           </span>
         </div>
@@ -508,43 +242,65 @@ export function ResultDraftCard({
     return (
       <section
         aria-label="Balance Query Result"
-        className="rounded-2xl border-2 border-sky-600 bg-sky-50/70 p-4 shadow-sm"
+        className="bk-card-in rounded-2xl border border-[#BFD8E6] border-l-4 border-l-[#1D5B79] bg-[#FDFCF8] p-4 shadow-[0_8px_24px_-16px_rgba(29,91,121,0.28)] sm:p-5"
       >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <span className="rounded-full bg-sky-700 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-[#1D5B79] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-white">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                className="h-3 w-3"
+              >
+                <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z" />
+                <circle cx="8" cy="8" r="1.75" />
+              </svg>
               Balance Lookup • On Screen Only
             </span>
-            <h2 className="mt-2 text-lg font-extrabold text-stone-900">
-              {customer.name}{" "}
-              <span className="text-sm font-medium text-stone-600">
-                ({customer.note})
-              </span>
-            </h2>
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <CustomerAvatar
+                id={customer.id}
+                name={customer.name}
+                size="sm"
+              />
+              <div>
+                <h2 className="font-display text-lg font-bold tracking-tight text-[#18221D]">
+                  {customer.name}
+                </h2>
+                <p className="text-xs font-medium text-[#526254]">
+                  {customer.note}
+                </p>
+              </div>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={onDismiss}
-            className="text-xs font-semibold text-stone-600 hover:text-stone-900"
+            className="min-h-[40px] shrink-0 rounded-lg px-2.5 text-xs font-bold text-[#526254] transition hover:bg-[#F1F7FA] hover:text-[#18221D]"
           >
             Close
           </button>
         </div>
 
-        <p className="mt-2 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-stone-700 ring-1 ring-sky-200">
-          Transcript: &ldquo;{result.transcript}&rdquo;
+        <p className="mt-3 rounded-xl border border-[#BFD8E6]/70 bg-[#F1F7FA]/75 px-3 py-2 font-devanagari text-xs font-medium text-[#18221D]">
+          <span className="font-bold text-[#1D5B79]">Transcript: </span>
+          &ldquo;{result.transcript}&rdquo;
         </p>
 
-        <div className="mt-3 flex items-baseline justify-between rounded-xl bg-white px-4 py-3 ring-1 ring-sky-300">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFD8E6] bg-[#F1F7FA] px-4 py-3.5">
           <div>
-            <p className="text-xs font-semibold text-stone-600">
+            <p className="text-xs font-bold text-[#18221D]">
               Current Outstanding Balance
             </p>
-            <p className="text-[11px] text-stone-500">
+            <p className="mt-0.5 text-[11px] font-medium text-[#1D5B79]">
               Last entry: {customer.effectiveLastEntry} • No entry saved
             </p>
           </div>
-          <p className="text-2xl font-black text-stone-900">
+          <p className="bk-nums font-display text-2xl font-bold tracking-tight text-[#102D24] sm:text-3xl">
             {formatRupees(customer.currentBalance)}
           </p>
         </div>
@@ -573,17 +329,24 @@ export function ResultDraftCard({
     ((result.status === "invalid" && !isUnknownCustomerDraft) ||
       isEditorToggled);
 
+  const hasStructuredAmounts =
+    result.total !== null ||
+    result.paid !== null ||
+    result.remaining !== null ||
+    isDirectionConflictDraft;
+
   return (
     <section
       aria-label="Unsaved Draft"
-      className="rounded-2xl border-2 border-amber-500 bg-amber-50 p-4 shadow-sm"
+      className="bk-card-in rounded-2xl border border-[#E6C27A] border-l-4 border-l-[#9A5B08] bg-[#FDFCF8] p-4 shadow-[0_10px_28px_-18px_rgba(154,91,8,0.32)] sm:p-5"
     >
+      {/* Header Row */}
       <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-amber-700 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#9A5B08] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-white">
             Draft (Not Saved)
           </span>
-          <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-stone-800 ring-1 ring-amber-300">
+          <span className="rounded-md bg-[#FFF9EC] px-2.5 py-0.5 text-[11px] font-bold text-[#7A4405] ring-1 ring-[#E6C27A]">
             {result.intent === "balance_query"
               ? "Balance Query"
               : result.intent === "repayment"
@@ -593,7 +356,7 @@ export function ResultDraftCard({
                   : "Needs Clarification"}
           </span>
           {result.buyerNote && (
-            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-orange-900">
+            <span className="rounded-md bg-[#F5F3EB] px-2.5 py-0.5 text-[11px] font-semibold text-[#526254] ring-1 ring-[#DFE3D8]">
               Proxy: {result.buyerNote}
             </span>
           )}
@@ -602,90 +365,116 @@ export function ResultDraftCard({
         <button
           type="button"
           onClick={onDismiss}
-          className="text-xs font-semibold text-stone-600 hover:text-stone-900"
+          className="min-h-[38px] shrink-0 rounded-lg px-2.5 text-xs font-bold text-[#526254] transition hover:bg-[#FFF9EC] hover:text-[#18221D]"
         >
           Discard
         </button>
       </div>
 
-      <p className="mt-2 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-stone-800 ring-1 ring-amber-200">
-        Transcript: &ldquo;{result.transcript}&rdquo;
+      {/* Spoken / Typed Transcript Quote */}
+      <p className="mt-3 rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/80 px-3.5 py-2 font-devanagari text-xs font-medium text-[#18221D]">
+        <span className="font-bold text-[#526254]">Transcript: </span>
+        &ldquo;{result.transcript}&rdquo;
       </p>
 
-      {/* Extracted preview when amounts exist */}
-      {(result.total !== null ||
-        result.paid !== null ||
-        result.remaining !== null ||
-        isDirectionConflictDraft) && (
-        <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
+      {/* Interpreted Amount Breakdown */}
+      {hasStructuredAmounts && (
+        <dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
           {isDirectionConflictDraft &&
             result.total === null &&
             result.paid === null &&
             result.conflictAmount !== null && (
-              <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
-                Amount: {formatRupees(result.conflictAmount)}
-                {result.paymentMethod !== "unspecified"
-                  ? ` (${formatPaymentMethod(result.paymentMethod)})`
-                  : ""}
-              </span>
+              <div className="rounded-xl border border-[#E6C27A]/70 bg-[#FFF9EC] px-3 py-2.5 sm:col-span-3">
+                <dt className="text-[11px] font-semibold text-[#7A4405]">
+                  Interpreted Amount
+                  {result.paymentMethod !== "unspecified"
+                    ? ` (${formatPaymentMethod(result.paymentMethod)})`
+                    : ""}
+                </dt>
+                <dd className="bk-nums mt-0.5 font-display text-xl font-bold text-[#18221D]">
+                  {formatRupees(result.conflictAmount)}
+                </dd>
+              </div>
             )}
           {result.total !== null && (
-            <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
-              Total: {formatRupees(result.total)}
-            </span>
+            <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/55 px-3 py-2.5">
+              <dt className="text-[11px] font-semibold text-[#526254]">
+                Total amount
+              </dt>
+              <dd className="bk-nums mt-0.5 font-display text-lg font-bold text-[#18221D]">
+                {formatRupees(result.total)}
+              </dd>
+            </div>
           )}
           {result.paid !== null && (
-            <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
-              Paid: {formatRupees(result.paid)} ({formatPaymentMethod(result.paymentMethod)})
-            </span>
+            <div className="rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/55 px-3 py-2.5">
+              <dt className="text-[11px] font-semibold text-[#526254]">
+                Paid ({formatPaymentMethod(result.paymentMethod)})
+              </dt>
+              <dd className="bk-nums mt-0.5 font-display text-lg font-bold text-[#0F6B4E]">
+                {formatRupees(result.paid)}
+              </dd>
+            </div>
           )}
           {result.remaining !== null && result.intent === "credit_sale" && (
-            <span className="rounded-lg bg-white px-2.5 py-1 font-semibold text-stone-800 ring-1 ring-amber-200">
-              Remaining: {formatRupees(result.remaining)}
-            </span>
+            <div className="rounded-xl border border-[#E6C27A]/80 bg-[#FFF9EC] px-3 py-2.5">
+              <dt className="text-[11px] font-semibold text-[#7A4405]">
+                Remaining udhaar
+              </dt>
+              <dd className="bk-nums mt-0.5 font-display text-lg font-bold text-[#B42318]">
+                {formatRupees(result.remaining)}
+              </dd>
+            </div>
           )}
-        </div>
+        </dl>
       )}
 
-      {/* Issues explaining what needs fixing */}
+      {/* Validation & Gate Notices */}
       {visibleIssues.length > 0 && (
-        <ul className="mt-2.5 space-y-1 text-xs font-semibold text-amber-950">
+        <ul className="mt-3 space-y-1 rounded-xl border border-[#E6C27A] bg-[#FFF9EC] px-3.5 py-2.5 text-xs font-semibold text-[#7A4405]">
           {visibleIssues.map((issue) => (
             <li key={issue}>• {issue}</li>
           ))}
         </ul>
       )}
 
-      {/* Tappable candidate selector for ambiguous customer matches */}
+      {/* Customer Disambiguation Gate */}
       {isAmbiguous && (
-        <div className="mt-3">
-          <p className="mb-1.5 text-xs font-bold text-stone-800">
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-bold uppercase tracking-[0.06em] text-[#526254]">
             {result.intent === "balance_query"
-              ? "Tap which customer balance to view:"
-              : "Tap the correct customer to resolve:"}
+              ? "Select customer account to view balance"
+              : "Select the matching customer account"}
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {result.candidates.map((candidate) => (
               <button
                 key={candidate.id}
                 type="button"
                 onClick={() => onSelectCandidate(result, candidate.id)}
-                className="flex min-h-[56px] items-center justify-between rounded-xl border-2 border-amber-400 bg-white px-3.5 py-2.5 text-left transition hover:border-orange-600 hover:bg-orange-50 active:scale-[0.99]"
+                className="group flex min-h-[64px] items-center justify-between gap-3 rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/65 px-3.5 py-3 text-left transition hover:border-[#22533D] hover:bg-[#E5ECD8]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#22533D]/35 active:scale-[0.99]"
               >
-                <div>
-                  <p className="text-sm font-extrabold text-stone-900">
-                    {candidate.name}
-                  </p>
-                  <p className="text-xs font-medium text-stone-600">
-                    {candidate.note} • {candidate.lastEntry}
-                  </p>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <CustomerAvatar
+                    id={candidate.id}
+                    name={candidate.name}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-[#18221D]">
+                      {candidate.name}
+                    </p>
+                    <p className="truncate text-xs font-medium text-[#526254]">
+                      {candidate.note} • {candidate.lastEntry}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-black text-stone-900">
+                <div className="shrink-0 text-right">
+                  <p className="bk-nums font-display text-sm font-bold text-[#18221D]">
                     {formatRupees(candidate.currentBalance)}
                   </p>
-                  <p className="text-[10px] font-bold uppercase text-orange-700">
-                    Select
+                  <p className="text-[11px] font-bold text-[#22533D] group-hover:underline">
+                    Select →
                   </p>
                 </div>
               </button>
@@ -694,13 +483,13 @@ export function ResultDraftCard({
         </div>
       )}
 
-      {/* Unknown customer creation confirmation */}
+      {/* Unknown Customer Creation Gate */}
       {isUnknownCustomerDraft && result.newCustomerPrompt && (
-        <div className="mt-3 rounded-xl border-2 border-orange-300 bg-white p-3">
-          <p className="text-sm font-extrabold text-stone-900">
+        <div className="mt-4 rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/70 p-3.5">
+          <p className="font-display text-sm font-bold text-[#18221D]">
             {result.newCustomerPrompt}
           </p>
-          <p className="mt-0.5 text-xs text-stone-600">
+          <p className="mt-1 text-xs text-[#526254]">
             New customer will start with ₹0 opening balance and this entry will
             be revalidated before saving.
           </p>
@@ -708,14 +497,14 @@ export function ResultDraftCard({
             <button
               type="button"
               onClick={() => onApproveNewCustomer(outcome.id, result)}
-              className="min-h-[44px] rounded-xl bg-orange-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-800"
+              className="min-h-[44px] rounded-xl bg-[#102D24] px-4 py-2 text-xs font-bold text-[#D4EF9C] transition hover:bg-[#22533D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#102D24]/40"
             >
               Yes, Add Customer
             </button>
             <button
               type="button"
               onClick={onDismiss}
-              className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 transition hover:bg-stone-50"
+              className="min-h-[44px] rounded-xl border border-[#DFE3D8] bg-[#FDFCF8] px-4 py-2 text-xs font-bold text-[#18221D] transition hover:bg-[#E5ECD8]/50"
             >
               No, Cancel
             </button>
@@ -723,28 +512,31 @@ export function ResultDraftCard({
         </div>
       )}
 
-      {/* Conflicting credit vs repayment direction prompt */}
+      {/* Conflicting Credit vs Repayment Direction Prompt */}
       {showDirectionConflictPrompt && result.conflictAmount !== null && (
-        <div className="mt-3 rounded-xl border-2 border-orange-300 bg-white p-3">
-          <p className="text-sm font-extrabold text-stone-900">
+        <div className="mt-4 rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/70 p-3.5">
+          <p className="font-display text-sm font-bold text-[#18221D]">
             {DIRECTION_CONFLICT_TITLE}
           </p>
-          <p className="mt-0.5 text-xs text-stone-600">
+          <p className="mt-1 text-xs text-[#526254]">
             Choose whether {result.customerName ?? "the customer"} paid{" "}
-            {formatRupees(result.conflictAmount)} or took new udhaar.
+            <span className="bk-nums font-bold text-[#18221D]">
+              {formatRupees(result.conflictAmount)}
+            </span>{" "}
+            or took new udhaar.
           </p>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => onResolveDirectionConflict(result, "repayment")}
-              className="min-h-[52px] rounded-xl bg-emerald-700 px-4 py-3 text-left text-sm font-bold text-white transition hover:bg-emerald-800 active:scale-[0.99]"
+              className="min-h-[52px] rounded-xl bg-[#0F6B4E] px-4 py-3 text-left text-xs font-bold text-white transition hover:bg-[#0B573F] active:scale-[0.99] sm:text-sm"
             >
               Payment received (reduce balance)
             </button>
             <button
               type="button"
               onClick={() => onResolveDirectionConflict(result, "credit_sale")}
-              className="min-h-[52px] rounded-xl bg-orange-700 px-4 py-3 text-left text-sm font-bold text-white transition hover:bg-orange-800 active:scale-[0.99]"
+              className="min-h-[52px] rounded-xl bg-[#B42318] px-4 py-3 text-left text-xs font-bold text-white transition hover:bg-[#961D14] active:scale-[0.99] sm:text-sm"
             >
               New udhaar (increase balance)
             </button>
@@ -752,18 +544,18 @@ export function ResultDraftCard({
         </div>
       )}
 
-      {/* Explicit confirmation for above-limit, overpayment, low-confidence, or inferred-udhaar drafts */}
+      {/* Explicit Confirmation Controls (Above Limit, Overpayment, Low Confidence, Inferred Udhaar) */}
       {result.status === "needs_confirmation" &&
         !isDirectionConflictDraft &&
         (result.requiresLimitConfirmation ||
           result.canConfirmOverpayment ||
           result.lowConfidence ||
           result.inferredUdhaar) && (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => onConfirmPendingTransaction(result)}
-              className="min-h-[44px] rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-800"
+              className="min-h-[44px] rounded-xl bg-[#102D24] px-4 py-2 text-xs font-bold text-[#D4EF9C] transition hover:bg-[#22533D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#102D24]/40"
             >
               {result.intent === "balance_query"
                 ? "Confirm and View Balance"
@@ -772,7 +564,7 @@ export function ResultDraftCard({
             <button
               type="button"
               onClick={onDismiss}
-              className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 transition hover:bg-stone-50"
+              className="min-h-[44px] rounded-xl border border-[#DFE3D8] bg-[#FDFCF8] px-4 py-2 text-xs font-bold text-[#18221D] transition hover:bg-[#F5F3EB]"
             >
               Cancel
             </button>
@@ -782,7 +574,7 @@ export function ResultDraftCard({
                 onClick={() =>
                   setEditorOpenForDraftId(isEditorToggled ? null : outcome.id)
                 }
-                className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50"
+                className="min-h-[44px] rounded-xl border border-[#DFE3D8] bg-[#F5F3EB]/70 px-3.5 py-2 text-xs font-bold text-[#18221D] transition hover:bg-[#E5ECD8]/60"
               >
                 {showInlineEditor ? "Hide Editor" : "Edit Amount"}
               </button>
@@ -790,16 +582,16 @@ export function ResultDraftCard({
           </div>
         )}
 
-      {/* Toggle editor when ambiguous non-query, unknown customer, or conflicting direction */}
+      {/* Toggle Inline Editor on Ambiguous / Unknown / Conflict Drafts */}
       {(isAmbiguous || isUnknownCustomerDraft || showDirectionConflictPrompt) &&
         result.intent !== "balance_query" && (
-          <div className="mt-2.5">
+          <div className="mt-3">
             <button
               type="button"
               onClick={() =>
                 setEditorOpenForDraftId(isEditorToggled ? null : outcome.id)
               }
-              className="text-xs font-bold text-amber-900 underline hover:text-stone-900"
+              className="min-h-[36px] text-xs font-bold text-[#22533D] underline underline-offset-2 transition hover:text-[#102D24]"
             >
               {isEditorToggled
                 ? "Hide field editor"
@@ -811,7 +603,7 @@ export function ResultDraftCard({
         )}
 
       {showInlineEditor && (
-        <InlineDraftEditor
+        <DraftInlineEditor
           key={outcome.id}
           result={result}
           state={state}

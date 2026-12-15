@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  VoiceWaveform,
+  type VoiceVisualState,
+} from "@/components/VoiceWaveform";
 import type { SpeechAlternativeInput } from "@/lib/ledger";
 
 export type SpeechStatus =
   | "idle"
   | "listening"
+  | "processing"
+  | "recognized"
+  | "no-speech"
+  | "cancelled"
   | "permission-denied"
   | "recognition-error"
   | "unsupported";
@@ -62,6 +70,7 @@ export const DEMO_SENTENCES: readonly string[] = [
 interface CapturePanelProps {
   onSubmitTranscript: (transcript: string) => void;
   onSubmitSpeechAlternatives: (alternatives: SpeechAlternativeInput[]) => string;
+  lowConfidenceActive?: boolean;
 }
 
 function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
@@ -75,9 +84,74 @@ function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null 
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+function getStatusPillInfo(
+  speechStatus: SpeechStatus,
+  lowConfidenceActive: boolean
+): { label: string; dotClass: string } {
+  if (speechStatus === "listening") {
+    return {
+      label: "Listening • Hindi (hi-IN)",
+      dotClass: "bg-[#F26352] animate-pulse",
+    };
+  }
+  if (speechStatus === "processing") {
+    return {
+      label: "Processing transcript…",
+      dotClass: "bg-[#D4EF9C]",
+    };
+  }
+  if (speechStatus === "recognized") {
+    if (lowConfidenceActive) {
+      return {
+        label: "Low confidence — please review",
+        dotClass: "bg-[#FBBF24]",
+      };
+    }
+    return {
+      label: "Speech recognized",
+      dotClass: "bg-[#D4EF9C]",
+    };
+  }
+  if (speechStatus === "no-speech") {
+    return {
+      label: "No speech detected",
+      dotClass: "bg-[#FBBF24]",
+    };
+  }
+  if (speechStatus === "cancelled") {
+    return {
+      label: "Voice cancelled • Ready",
+      dotClass: "bg-[#B8CCB9]",
+    };
+  }
+  if (speechStatus === "permission-denied") {
+    return {
+      label: "Microphone permission blocked",
+      dotClass: "bg-[#FBBF24]",
+    };
+  }
+  if (speechStatus === "recognition-error") {
+    return {
+      label: "Voice error • Text ready",
+      dotClass: "bg-[#FBBF24]",
+    };
+  }
+  if (speechStatus === "unsupported") {
+    return {
+      label: "Text mode • Voice unsupported",
+      dotClass: "bg-[#B8CCB9]/60",
+    };
+  }
+  return {
+    label: "Ready • Hindi / Hinglish",
+    dotClass: "bg-[#D4EF9C]",
+  };
+}
+
 export function CapturePanel({
   onSubmitTranscript,
   onSubmitSpeechAlternatives,
+  lowConfidenceActive = false,
 }: CapturePanelProps) {
   const [speechStatus, setSpeechStatus] = useState<SpeechStatus>("idle");
   const [speechErrorDetail, setSpeechErrorDetail] = useState<string | null>(
@@ -93,6 +167,8 @@ export function CapturePanel({
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const gotFinalResultRef = useRef(false);
   const hadErrorRef = useRef(false);
+  const userStoppedRef = useRef(false);
+  const hadInterimRef = useRef(false);
   const onSubmitSpeechRef = useRef(onSubmitSpeechAlternatives);
   onSubmitSpeechRef.current = onSubmitSpeechAlternatives;
 
@@ -119,6 +195,7 @@ export function CapturePanel({
     }
 
     if (speechStatus === "listening" && recognitionRef.current) {
+      userStoppedRef.current = true;
       try {
         recognitionRef.current.stop();
       } catch {
@@ -137,6 +214,8 @@ export function CapturePanel({
     setInterimText("");
     gotFinalResultRef.current = false;
     hadErrorRef.current = false;
+    userStoppedRef.current = false;
+    hadInterimRef.current = false;
 
     try {
       const recognition = new SpeechCtor();
@@ -175,6 +254,7 @@ export function CapturePanel({
         }
 
         if (interim) {
+          hadInterimRef.current = true;
           setInterimText(interim.trim());
         }
 
@@ -186,7 +266,7 @@ export function CapturePanel({
             (alt) => alt.transcript.trim().length > 0
           );
           if (!hasNonEmpty) {
-            setSpeechStatus("recognition-error");
+            setSpeechStatus("no-speech");
             setSpeechErrorDetail(
               "No speech detected. Please tap the microphone and try again, or type below."
             );
@@ -194,9 +274,12 @@ export function CapturePanel({
           }
 
           setTextInput("");
+          setShowExamples(false);
+          setSpeechStatus("processing");
           const selectedRawTranscript =
             onSubmitSpeechRef.current(finalAlternatives);
           setRecognizedTranscript(selectedRawTranscript);
+          setSpeechStatus("recognized");
         }
       };
 
@@ -204,13 +287,21 @@ export function CapturePanel({
         const code = event.error;
         hadErrorRef.current = true;
         setInterimText("");
+        if (
+          userStoppedRef.current &&
+          !hadInterimRef.current &&
+          (code === "aborted" || code === "no-speech" || code === "network")
+        ) {
+          setSpeechStatus("cancelled");
+          return;
+        }
         if (code === "not-allowed" || code === "service-not-allowed") {
           setSpeechStatus("permission-denied");
           setSpeechErrorDetail(
             "Microphone permission denied. Allow mic access in browser settings or type below."
           );
         } else if (code === "no-speech") {
-          setSpeechStatus("recognition-error");
+          setSpeechStatus("no-speech");
           setSpeechErrorDetail(
             "No speech detected. Please tap the microphone and try again, or type below."
           );
@@ -225,7 +316,7 @@ export function CapturePanel({
             "Voice recognition network error. Please try again, or type your entry below."
           );
         } else if (code === "aborted") {
-          setSpeechStatus("idle");
+          setSpeechStatus("cancelled");
         } else {
           setSpeechStatus("recognition-error");
           setSpeechErrorDetail(
@@ -238,7 +329,11 @@ export function CapturePanel({
         recognitionRef.current = null;
         setInterimText("");
         if (!gotFinalResultRef.current && !hadErrorRef.current) {
-          setSpeechStatus("recognition-error");
+          if (userStoppedRef.current) {
+            setSpeechStatus("cancelled");
+            return;
+          }
+          setSpeechStatus("no-speech");
           setSpeechErrorDetail(
             "No speech detected. Please tap the microphone and try again, or type below."
           );
@@ -269,132 +364,218 @@ export function CapturePanel({
     if (!trimmed) {
       return;
     }
+    setSpeechErrorDetail(null);
+    setRecognizedTranscript(null);
+    setShowExamples(false);
+    if (speechStatus !== "unsupported" && speechStatus !== "listening") {
+      setSpeechStatus("idle");
+    }
     onSubmitTranscript(trimmed);
     setTextInput("");
   };
 
   const handleDemoClick = (sentence: string) => {
     setTextInput("");
+    setSpeechErrorDetail(null);
+    setRecognizedTranscript(null);
+    setShowExamples(false);
+    if (speechStatus !== "unsupported" && speechStatus !== "listening") {
+      setSpeechStatus("idle");
+    }
     onSubmitTranscript(sentence);
   };
 
   const isListening = speechStatus === "listening";
   const isUnsupported = speechStatus === "unsupported";
+  const visualState: VoiceVisualState =
+    speechStatus === "recognized" && lowConfidenceActive
+      ? "low-confidence"
+      : speechStatus;
+  const statusPill = getStatusPillInfo(speechStatus, lowConfidenceActive);
 
   return (
     <section
       aria-label="Voice and Text Capture"
-      className="rounded-2xl border border-stone-300 bg-white p-4 shadow-sm"
+      className="bk-voice-stage bk-animate-in relative overflow-hidden rounded-[20px] border border-[#1E4437] p-4 shadow-[0_18px_42px_-22px_rgba(16,45,36,0.55)] sm:p-5"
     >
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-full">
-          <button
-            type="button"
-            onClick={handleMicToggle}
-            disabled={isUnsupported}
-            aria-pressed={isListening}
-            className={`relative flex w-full items-center justify-center gap-3 rounded-2xl px-5 py-4 text-base font-bold transition focus:outline-none focus:ring-4 ${
-              isUnsupported
-                ? "cursor-not-allowed border border-stone-300 bg-stone-100 text-stone-500"
-                : isListening
-                  ? "bg-red-600 text-white shadow-md ring-4 ring-red-200 hover:bg-red-700 focus:ring-red-300"
-                  : "bg-orange-700 text-white shadow-sm hover:bg-orange-800 active:scale-[0.99] focus:ring-orange-300"
-            }`}
-          >
+      <div
+        aria-hidden="true"
+        className="bk-voice-grain pointer-events-none absolute inset-0"
+      />
+
+      <div className="relative z-10 flex flex-col gap-3.5 sm:gap-4">
+        {/* Top Context & Privacy Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.09] px-3 py-1 text-[11px] font-semibold text-[#EDF3EC] ring-1 ring-white/12">
             <span
-              className={`flex h-10 w-10 items-center justify-center rounded-full ${
-                isUnsupported
-                  ? "bg-stone-200 text-stone-500"
-                  : isListening
-                    ? "animate-pulse bg-white text-red-600"
-                    : "bg-orange-800 text-white"
-              }`}
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${statusPill.dotClass}`}
+            />
+            <span>{statusPill.label}</span>
+          </div>
+
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#D4E4D6]">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              className="h-3.5 w-3.5 shrink-0 text-[#D4EF9C]"
             >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2.2}
-                className="h-5 w-5"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                />
-              </svg>
-            </span>
-            <span className="text-left">
-              <span className="block leading-tight">
-                {isUnsupported
-                  ? "Voice Input Unsupported Here"
-                  : isListening
-                    ? "Listening (Hindi)… Tap to Stop"
-                    : "Tap to Speak (Hindi / Hinglish)"}
-              </span>
-              <span
-                className={`block text-xs font-medium ${
-                  isUnsupported
-                    ? "text-stone-500"
-                    : isListening
-                      ? "text-red-100"
-                      : "text-orange-100"
-                }`}
-              >
-                {isUnsupported
-                  ? "Browser lacks Web Speech API — use text box below"
-                  : isListening
-                    ? 'Speak e.g. "गुप्ता जी को 200 का उधार लिखो"'
-                    : "Hindi ya Hinglish mein bolo"}
-              </span>
-            </span>
-          </button>
-          <p className="mt-1.5 text-center text-[11px] font-medium text-stone-500">
-            BolKhata does not store your audio
+              <rect x="3.25" y="7" width="9.5" height="6.5" rx="1.75" />
+              <path
+                d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>BolKhata does not store your audio</span>
           </p>
         </div>
 
-        {/* Accessible live region immediately underneath microphone button for interim & recognized transcript */}
+        {/* Signature Voice Headline + Layered Circular Mic Stage */}
+        <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-center sm:gap-5 sm:text-left">
+          {/* Layered Microphone Control */}
+          <div className="relative flex shrink-0 items-center justify-center p-1.5">
+            {isListening && (
+              <span
+                aria-hidden="true"
+                className="bk-halo-ring pointer-events-none absolute inset-0 rounded-full border-2 border-[#F26352]/65"
+              />
+            )}
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0.5 rounded-full border transition-colors duration-200 ${
+                isUnsupported
+                  ? "border-white/10"
+                  : isListening
+                    ? "border-[#F26352]/45 bg-[#F26352]/10"
+                    : "border-[#D4EF9C]/28 bg-[#D4EF9C]/[0.07]"
+              }`}
+            />
+
+            <button
+              type="button"
+              onClick={handleMicToggle}
+              disabled={isUnsupported}
+              aria-pressed={isListening}
+              aria-label={
+                isUnsupported
+                  ? "Voice input unsupported in this browser"
+                  : isListening
+                    ? "Listening in Hindi, tap to stop"
+                    : "Tap to speak in Hindi or Hinglish"
+              }
+              className={`relative flex h-[72px] w-[72px] items-center justify-center rounded-full transition duration-200 focus-visible:outline-none focus-visible:ring-4 sm:h-[78px] sm:w-[78px] ${
+                isUnsupported
+                  ? "cursor-not-allowed border border-white/15 bg-white/[0.07] text-[#B8CCB9]/50"
+                  : isListening
+                    ? "bg-[#D94436] text-white shadow-[0_10px_28px_rgba(217,68,54,0.45)] hover:bg-[#C7382A] focus-visible:ring-[#F26352]/45 active:scale-[0.97]"
+                    : "bg-[#D4EF9C] text-[#102D24] shadow-[0_8px_24px_rgba(212,239,156,0.28)] hover:bg-[#E0F5B5] hover:shadow-[0_10px_28px_rgba(212,239,156,0.38)] focus-visible:ring-[#D4EF9C]/50 active:scale-[0.97]"
+              }`}
+            >
+              {isListening ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  className="h-7 w-7"
+                >
+                  <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+                </svg>
+              ) : (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.1}
+                  className="h-7 w-7 sm:h-8 sm:w-8"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M12 18.25a5.5 5.5 0 0 0 5.5-5.5v-1.25m-5.5 6.75a5.5 5.5 0 0 1-5.5-5.5v-1.25m5.5 6.75v3.25m-3.5 0h7M12 15.25a2.75 2.75 0 0 1-2.75-2.75V5.25a2.75 2.75 0 1 1 5.5 0v7.25a2.75 2.75 0 0 1-2.75 2.75Z"
+                  />
+                </svg>
+              )}
+            </button>
+          </div>
+
+          {/* Headline + Waveform + Prompt */}
+          <div className="min-w-0 flex-1 space-y-2">
+            <div>
+              <h2 className="font-devanagari text-[21px] font-bold leading-snug tracking-tight text-[#FDFCF8] sm:text-[25px]">
+                बोलिए, हिसाब रखिए।
+              </h2>
+              <p className="mt-0.5 text-xs font-medium leading-relaxed text-[#D4E4D6] sm:text-[13px]">
+                {isUnsupported
+                  ? "Voice input unavailable in this browser — type your Hindi or Hinglish entry below."
+                  : isListening
+                    ? 'Listening… try "गुप्ता जी को 200 का उधार लिखो" or tap stop to cancel.'
+                    : "Tap the mic and speak a sale, repayment, or balance inquiry in Hindi or Hinglish."}
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <VoiceWaveform state={visualState} />
+              <span className="text-[11px] font-semibold tracking-wide text-[#D4EF9C]">
+                {isUnsupported
+                  ? "Keyboard input active"
+                  : isListening
+                    ? "Tap red control to stop"
+                    : "Tap to Speak • Hindi ya Hinglish"}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Accessible Live Region for Interim & Recognized Speech */}
         <div aria-live="polite" className="w-full space-y-2 empty:hidden">
           {isListening && interimText && (
-            <div className="w-full rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm text-stone-800">
-              <span className="font-semibold text-orange-800">Hearing: </span>
-              {interimText}
+            <div className="w-full rounded-xl border border-[#D4EF9C]/35 bg-white/[0.08] px-3.5 py-2.5 text-sm text-[#FDFCF8]">
+              <span className="font-bold text-[#D4EF9C]">Hearing: </span>
+              <span className="font-devanagari">{interimText}</span>
             </div>
           )}
 
           {recognizedTranscript && (
-            <div className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800">
-              <span className="font-bold text-stone-900">
+            <div className="w-full rounded-xl border border-white/15 bg-white/[0.09] px-3.5 py-2.5 text-xs font-medium text-[#F5F3EB]">
+              <span className="font-bold text-[#D4EF9C]">
                 Recognized speech:{" "}
               </span>
-              &ldquo;{recognizedTranscript}&rdquo;
+              <span className="font-devanagari">
+                &ldquo;{recognizedTranscript}&rdquo;
+              </span>
             </div>
           )}
         </div>
 
         {(speechStatus === "permission-denied" ||
-          speechStatus === "recognition-error") &&
+          speechStatus === "recognition-error" ||
+          speechStatus === "no-speech") &&
           speechErrorDetail && (
             <div
               role="alert"
-              className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950"
+              className="w-full rounded-xl border border-[#E6C27A] bg-[#FFF9EC] px-3.5 py-2.5 text-xs font-semibold text-[#7A4405]"
             >
               {speechErrorDetail}
             </div>
           )}
 
         {speechStatus === "unsupported" && (
-          <div className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs text-stone-700">
-            Web Speech API (<code>SpeechRecognition</code>) is not supported in
-            this browser. Use Chrome or Edge on desktop/Android for voice, or
-            type Hindi/Hinglish below.
+          <div className="w-full rounded-xl border border-white/15 bg-white/[0.07] px-3.5 py-2.5 text-xs leading-relaxed text-[#E5ECD8]">
+            Web Speech API (<code className="text-[#D4EF9C]">SpeechRecognition</code>)
+            is not supported in this browser. Use Chrome or Edge on
+            desktop/Android for voice, or type Hindi/Hinglish below.
           </div>
         )}
 
-        {/* Text fallback input — always visible, enabled, and functional */}
-        <form onSubmit={handleTextSubmit} className="flex w-full gap-2">
+        {/* Integrated Typed Fallback Bar */}
+        <form
+          onSubmit={handleTextSubmit}
+          className="flex w-full items-center gap-1.5 rounded-xl bg-[#FDFCF8] p-1.5 shadow-xs ring-1 ring-white/15 transition focus-within:ring-2 focus-within:ring-[#D4EF9C]"
+        >
           <label htmlFor="khata-text-input" className="sr-only">
             Type Hindi or Hinglish ledger sentence
           </label>
@@ -403,50 +584,86 @@ export function CapturePanel({
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder='Type e.g. "Gupta ji ko 200 ka udhaar likho"'
-            className="min-h-[46px] flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2.5 text-sm font-medium text-stone-900 placeholder:text-stone-500 focus:border-orange-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-200"
+            placeholder='e.g. "Gupta ji ko 200 udhaar"'
+            className="min-h-[44px] min-w-0 flex-1 bg-transparent px-3 text-[13px] font-medium text-[#18221D] placeholder:text-[#526254] focus:outline-none sm:text-sm"
           />
           <button
             type="submit"
             disabled={!textInput.trim()}
-            className="min-h-[46px] shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500"
+            className="min-h-[44px] shrink-0 rounded-lg bg-[#102D24] px-4 text-xs font-bold tracking-wide text-[#D4EF9C] transition hover:bg-[#22533D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#102D24]/40 disabled:cursor-not-allowed disabled:bg-[#E5ECD8] disabled:text-[#526254] sm:px-5 sm:text-sm"
           >
             Enter
           </button>
         </form>
 
-        {/* Collapsible demo sentence chips (collapsed by default) */}
-        <div className="w-full pt-1">
+        {/* Smooth Accordion for Quick Demo Phrases */}
+        <div className="w-full">
           <button
             type="button"
             aria-expanded={showExamples}
             aria-controls="demo-examples-panel"
             onClick={() => setShowExamples((prev) => !prev)}
-            className="flex w-full items-center justify-between rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-left text-xs font-bold text-stone-700 transition hover:bg-stone-100"
+            className="flex min-h-[42px] w-full items-center justify-between rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-left text-xs font-semibold text-[#E5ECD8] transition hover:bg-white/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4EF9C]/50"
           >
-            <span>Try an example</span>
-            <span aria-hidden="true" className="text-[10px] text-stone-500">
-              {showExamples ? "▲" : "▼"}
+            <span className="inline-flex items-center gap-2">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                className="h-3.5 w-3.5 text-[#D4EF9C]"
+              >
+                <path
+                  d="M2.5 4.5h11M2.5 8h8M2.5 11.5h6"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>Try an example</span>
             </span>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              className={`h-3.5 w-3.5 text-[#B8CCB9] transition-transform duration-200 ${
+                showExamples ? "rotate-180" : ""
+              }`}
+            >
+              <path
+                d="M4 6l4 4 4-4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
 
-          {showExamples && (
-            <div
-              id="demo-examples-panel"
-              className="mt-2 flex flex-wrap gap-1.5"
-            >
-              {DEMO_SENTENCES.map((sentence) => (
-                <button
-                  key={sentence}
-                  type="button"
-                  onClick={() => handleDemoClick(sentence)}
-                  className="rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-left text-xs font-medium text-stone-800 transition hover:border-orange-500 hover:bg-orange-50 active:bg-orange-100"
-                >
-                  {sentence}
-                </button>
-              ))}
+          <div
+            id="demo-examples-panel"
+            aria-hidden={!showExamples}
+            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+              showExamples
+                ? "visible grid-rows-[1fr] opacity-100"
+                : "pointer-events-none invisible grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="overflow-hidden">
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {DEMO_SENTENCES.map((sentence) => (
+                  <button
+                    key={sentence}
+                    type="button"
+                    tabIndex={showExamples ? 0 : -1}
+                    onClick={() => handleDemoClick(sentence)}
+                    className="min-h-[40px] rounded-lg border border-white/15 bg-white/[0.07] px-3 py-1.5 text-left text-xs font-medium text-[#F5F3EB] transition hover:border-[#D4EF9C]/60 hover:bg-[#D4EF9C]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4EF9C]/50 active:scale-[0.99]"
+                  >
+                    {sentence}
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
+          </div>
         </div>
       </div>
     </section>

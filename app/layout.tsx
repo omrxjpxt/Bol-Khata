@@ -1,5 +1,24 @@
 import type { Metadata, Viewport } from "next";
+import { Manrope, Noto_Sans_Devanagari, Sora } from "next/font/google";
 import "./globals.css";
+
+const sora = Sora({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-sora",
+});
+
+const manrope = Manrope({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-manrope",
+});
+
+const notoDevanagari = Noto_Sans_Devanagari({
+  subsets: ["devanagari", "latin"],
+  display: "swap",
+  variable: "--font-devanagari",
+});
 
 export const metadata: Metadata = {
   applicationName: "BolKhata",
@@ -11,7 +30,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#c2410c",
+  viewportFit: "cover",
+  themeColor: "#102D24",
 };
 
 export default function RootLayout({
@@ -20,8 +40,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen antialiased selection:bg-orange-200 selection:text-stone-900">
+    <html
+      lang="en"
+      className={`${sora.variable} ${manrope.variable} ${notoDevanagari.variable}`}
+    >
+      <body className="min-h-screen bg-[#F5F3EB] font-sans text-[#18221D] antialiased selection:bg-[#D4EF9C] selection:text-[#102D24]">
         {children}
       </body>
     </html>
