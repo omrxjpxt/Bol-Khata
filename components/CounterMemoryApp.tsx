@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BrandMark } from "@/components/BrandMark";
 import { CapturePanel } from "@/components/CapturePanel";
 import { CustomerLedgerView } from "@/components/CustomerLedgerView";
 import { RecentActivityCard } from "@/components/RecentActivityCard";
@@ -43,6 +44,7 @@ export function CounterMemoryApp() {
     null
   );
   const [resetCounter, setResetCounter] = useState(0);
+  const outcomeRef = useRef<HTMLDivElement | null>(null);
 
   // Hydrate ledger state from localStorage safely after client mount
   useEffect(() => {
@@ -125,6 +127,27 @@ export function CounterMemoryApp() {
       result,
     });
   };
+
+  // Ensure new drafts / balance lookups scroll into view cleanly if below the fold
+  useEffect(() => {
+    if (!outcome || (outcome.kind !== "draft" && outcome.kind !== "balance_query")) {
+      return;
+    }
+    const el = outcomeRef.current;
+    if (!el || typeof window === "undefined") {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.top > window.innerHeight - 140 || rect.bottom > window.innerHeight) {
+      const reduceMotion = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
+      el.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+  }, [outcome]);
 
   const handleSubmitTranscript = (transcript: string) => {
     const { nextState, result, savedEntry } = processTranscript(
@@ -275,101 +298,190 @@ export function CounterMemoryApp() {
     setResetCounter((count) => count + 1);
   };
 
-  return (
-    <div className="min-h-screen pb-10">
-      {/* Top Bar & Summary Strip */}
-      <header className="border-b border-stone-300 bg-white">
-        <div className="mx-auto max-w-2xl px-4 py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-700 text-sm font-black text-white shadow-xs">
-                BK
-              </div>
-              <div>
-                <h1 className="text-lg font-black leading-tight tracking-tight text-stone-900">
-                  BolKhata
-                </h1>
-                <p className="text-[11px] font-semibold text-stone-600">
-                  Local khata • Screen-only balances
-                </p>
-              </div>
-            </div>
+  const handleReturnHome = () => {
+    setSelectedCustomerId(null);
+    setOutcome(null);
+  };
 
+  const lowConfidenceActive =
+    outcome?.kind === "draft" && outcome.result.lowConfidence;
+
+  return (
+    <div className="bk-canvas-bg min-h-screen pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+      {/* Compact Editorial Top Bar */}
+      <header className="border-b border-[#DFE3D8] bg-[#F5F3EB]/90 backdrop-blur-xs">
+        <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-3 px-4 sm:h-16 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={handleResetDemoData}
-              className="rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+              onClick={handleReturnHome}
+              aria-label="BolKhata — Return to main ledger"
+              className="rounded-xl p-0.5 text-left transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#22533D]/40"
             >
-              Reset Demo
+              <BrandMark variant="light" size="md" />
             </button>
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-[#DFE3D8] sm:inline-block"
+            />
+            <p className="hidden truncate text-xs font-medium text-[#526254] sm:block">
+              Local khata • Screen-only balances
+            </p>
           </div>
 
-          {/* 3 Compact Summary Stats */}
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-stone-200 bg-orange-50/70 px-3 py-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-stone-600">
-                Total Udhaar
-              </p>
-              <p className="mt-0.5 text-base font-black text-red-700 sm:text-lg">
-                {formatRupees(totalOutstanding)}
-              </p>
-            </div>
-            <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-stone-600">
-                Customers
-              </p>
-              <p className="mt-0.5 text-base font-black text-stone-900 sm:text-lg">
-                {customers.length}
-              </p>
-            </div>
-            <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-stone-600">
-                Today&apos;s Entries
-              </p>
-              <p className="mt-0.5 text-base font-black text-stone-900 sm:text-lg">
-                {todayEntriesCount}
-              </p>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={handleResetDemoData}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DFE3D8] bg-[#FDFCF8] px-3.5 py-2 text-xs font-bold text-[#18221D] transition hover:border-[#22533D]/35 hover:bg-[#E5ECD8]/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#22533D]/35"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              className="h-3.5 w-3.5 text-[#526254]"
+            >
+              <path
+                d="M3.25 6.5A5 5 0 0 1 12.6 4.7M12.75 9.5A5 5 0 0 1 3.4 11.3"
+                strokeLinecap="round"
+              />
+              <path
+                d="M12.75 2.5v2.4h-2.4M3.25 13.5v-2.4h2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>Reset Demo</span>
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl space-y-4 px-4 pt-4">
-        <CapturePanel
-          key={resetCounter}
-          onSubmitTranscript={handleSubmitTranscript}
-          onSubmitSpeechAlternatives={handleSubmitSpeechAlternatives}
-        />
+      <main className="mx-auto max-w-[1220px] px-4 pt-4 sm:px-6 sm:pt-5 lg:px-8">
+        {/* Expressive Editorial Ledger Overview Strip */}
+        <section
+          aria-label="Khata Overview"
+          className="bk-animate-in overflow-hidden rounded-[20px] border border-[#DFE3D8] bg-[#FDFCF8]"
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-12">
+            {/* Primary Financial Anchor: Total Udhaar */}
+            <div className="col-span-2 flex items-end justify-between gap-4 border-b border-[#DFE3D8] px-4 py-3.5 sm:col-span-6 sm:items-center sm:border-b-0 sm:px-6 sm:py-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.07em] text-[#526254] sm:text-[11px]">
+                  Total Udhaar
+                </p>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                  <p
+                    className={`bk-nums font-display text-3xl font-bold leading-none tracking-[-0.03em] sm:text-[36px] ${
+                      totalOutstanding > 0 ? "text-[#B42318]" : "text-[#0F6B4E]"
+                    }`}
+                  >
+                    {formatRupees(totalOutstanding)}
+                  </p>
+                  <span className="text-xs font-medium text-[#526254]">
+                    across{" "}
+                    <strong className="bk-nums font-bold text-[#18221D]">
+                      {customers.length}
+                    </strong>{" "}
+                    {customers.length === 1 ? "account" : "accounts"}
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold sm:inline-flex ${
+                  totalOutstanding > 0
+                    ? "bg-[#FEF2F0] text-[#B42318]"
+                    : "bg-[#EDF8F3] text-[#0F6B4E]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    totalOutstanding > 0 ? "bg-[#B42318]" : "bg-[#0F6B4E]"
+                  }`}
+                />
+                {totalOutstanding > 0 ? "Receivable" : "Settled"}
+              </span>
+            </div>
 
-        <ResultDraftCard
-          outcome={outcome}
-          state={state}
-          customers={customers}
-          onUndoSaved={handleDeleteOrUndoEntry}
-          onSelectCandidate={handleSelectCandidate}
-          onApproveNewCustomer={handleApproveNewCustomer}
-          onConfirmPendingTransaction={handleConfirmPendingTransaction}
-          onResolveDirectionConflict={handleResolveDirectionConflict}
-          onCommitEditedDraft={handleCommitEditedDraft}
-          onDismiss={() => setOutcome(null)}
-        />
+            {/* Supporting Metric: Customers */}
+            <div className="col-span-1 flex flex-col justify-between border-r border-[#DFE3D8] px-4 py-3 sm:col-span-3 sm:justify-center sm:border-r-0 sm:border-l sm:px-6 sm:py-4">
+              <p className="whitespace-nowrap text-[10px] font-bold uppercase tracking-[0.06em] text-[#526254] sm:text-[11px]">
+                Customers
+              </p>
+              <div className="mt-1 flex items-baseline gap-1.5 sm:gap-2">
+                <p className="bk-nums font-display text-2xl font-bold leading-none tracking-tight text-[#18221D] sm:text-[28px]">
+                  {customers.length}
+                </p>
+                <span className="text-xs font-medium text-[#526254]">
+                  Active
+                </span>
+              </div>
+            </div>
 
-        {selectedCustomerId === null && (
-          <RecentActivityCard
-            todayEntries={todayEntries}
-            customers={customers}
-            onSelectCustomer={setSelectedCustomerId}
-          />
-        )}
+            {/* Supporting Metric: Today's Entries */}
+            <div className="col-span-1 flex flex-col justify-between px-4 py-3 sm:col-span-3 sm:justify-center sm:border-l sm:border-[#DFE3D8] sm:px-6 sm:py-4">
+              <p className="whitespace-nowrap text-[10px] font-bold uppercase tracking-[0.06em] text-[#526254] sm:text-[11px]">
+                Today&apos;s Entries
+              </p>
+              <div className="mt-1 flex items-baseline gap-1.5 sm:gap-2">
+                <p className="bk-nums font-display text-2xl font-bold leading-none tracking-tight text-[#18221D] sm:text-[28px]">
+                  {todayEntriesCount}
+                </p>
+                <span className="text-xs font-medium text-[#526254]">
+                  Saved
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
 
-        <CustomerLedgerView
-          customers={customers}
-          selectedCustomerId={selectedCustomerId}
-          selectedTimeline={selectedTimeline}
-          onSelectCustomer={setSelectedCustomerId}
-          onDeleteEntry={handleDeleteOrUndoEntry}
-          onUpdateEntry={handleUpdateEntry}
-        />
+        {/* Asymmetric Desktop Workspace (~58% Left Voice/Ledger Flow | ~42% Right Directory/Detail) */}
+        <div className="mt-4 grid grid-cols-1 gap-5 sm:mt-5 lg:grid-cols-12 lg:items-start lg:gap-6">
+          <div className="space-y-4 lg:col-span-7">
+            <CapturePanel
+              key={resetCounter}
+              onSubmitTranscript={handleSubmitTranscript}
+              onSubmitSpeechAlternatives={handleSubmitSpeechAlternatives}
+              lowConfidenceActive={lowConfidenceActive}
+            />
+
+            <div ref={outcomeRef}>
+              <ResultDraftCard
+                outcome={outcome}
+                state={state}
+                customers={customers}
+                onUndoSaved={handleDeleteOrUndoEntry}
+                onSelectCandidate={handleSelectCandidate}
+                onApproveNewCustomer={handleApproveNewCustomer}
+                onConfirmPendingTransaction={handleConfirmPendingTransaction}
+                onResolveDirectionConflict={handleResolveDirectionConflict}
+                onCommitEditedDraft={handleCommitEditedDraft}
+                onDismiss={() => setOutcome(null)}
+              />
+            </div>
+
+            <div className={selectedCustomerId !== null ? "hidden lg:block" : "block"}>
+              <RecentActivityCard
+                todayEntries={todayEntries}
+                customers={customers}
+                onSelectCustomer={setSelectedCustomerId}
+                showLatestFeature={outcome?.kind !== "saved"}
+              />
+            </div>
+          </div>
+
+          <div className="lg:sticky lg:top-6 lg:col-span-5">
+            <CustomerLedgerView
+              customers={customers}
+              selectedCustomerId={selectedCustomerId}
+              selectedTimeline={selectedTimeline}
+              onSelectCustomer={setSelectedCustomerId}
+              onDeleteEntry={handleDeleteOrUndoEntry}
+              onUpdateEntry={handleUpdateEntry}
+            />
+          </div>
+        </div>
       </main>
     </div>
   );

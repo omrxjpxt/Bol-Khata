@@ -1,18 +1,168 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-manrope), var(--font-devanagari), -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: var(--font-sora), var(--font-devanagari), -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-devanagari: var(--font-devanagari), var(--font-manrope), sans-serif;
+
+  --color-pine: #102d24;
+  --color-forest: #22533d;
+  --color-lime-soft: #d4ef9c;
+  --color-ivory: #f5f3eb;
+  --color-paper: #fdfcf8;
+  --color-sage: #e5ecd8;
+  --color-ink: #18221d;
+  --color-muted: #526254;
+  --color-hairline: #dfe3d8;
+}
+
 :root {
-  --bg-page: #f6f3ec;
-  --bg-card: #ffffff;
-  --text-primary: #171717;
-  --text-secondary: #57534e;
-  --accent: #c2410c;
+  --bk-pine: #102d24;
+  --bk-forest: #22533d;
+  --bk-lime: #d4ef9c;
+  --bk-ivory: #f5f3eb;
+  --bk-paper: #fdfcf8;
+  --bk-sage: #e5ecd8;
+  --bk-ink: #18221d;
+  --bk-muted: #526254;
+  --bk-border: #dfe3d8;
+  --bk-credit: #b42318;
+  --bk-repay: #0f6b4e;
+  --bk-amber: #9a5b08;
+  --bk-lookup: #1d5b79;
 }
 
 html,
 body {
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
+  background-color: var(--bk-ivory);
+  color: var(--bk-ink);
+  font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+}
+
+/* Tabular precision for financial figures across ledgers & tickers */
+.bk-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Subtle editorial canvas warmth */
+.bk-canvas-bg {
+  background-color: #f5f3eb;
+  background-image: radial-gradient(
+      ellipse 70% 45% at 15% 0%,
+      rgba(229, 236, 216, 0.55),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 55% 40% at 90% 10%,
+      rgba(212, 239, 156, 0.16),
+      transparent 65%
+    );
+}
+
+/* Signature Deep Pine voice stage with organic light and subtle paper grain */
+.bk-voice-stage {
+  background-color: #102d24;
+  background-image: radial-gradient(
+      circle at 82% 16%,
+      rgba(34, 83, 61, 0.72) 0%,
+      rgba(16, 45, 36, 0) 58%
+    ),
+    radial-gradient(
+      circle at 12% 88%,
+      rgba(212, 239, 156, 0.09) 0%,
+      rgba(16, 45, 36, 0) 52%
+    );
+}
+
+.bk-voice-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+}
+
+/* Entrance & state transitions (150ms-200ms, never hiding core panels on initial paint) */
+@keyframes bk-fade-up {
+  from {
+    opacity: 0.92;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bk-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bk-halo-expand {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes bk-wave-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.bk-animate-in {
+  animation: bk-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bk-animate-delay-1 {
+  animation-delay: 20ms;
+}
+
+.bk-animate-delay-2 {
+  animation-delay: 40ms;
+}
+
+.bk-card-in {
+  animation: bk-card-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bk-halo-ring {
+  animation: bk-halo-expand 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bk-wave-bar-active {
+  transform-origin: center;
+  animation: bk-wave-pulse 900ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-animate-in,
+  .bk-card-in,
+  .bk-halo-ring,
+  .bk-wave-bar-active {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }
